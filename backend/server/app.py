@@ -31,7 +31,7 @@ from server.server_utils import (
 
 from server.websocket_manager import run_agent
 from utils import write_md_to_word, write_md_to_pdf
-from gpt_researcher.utils.enum import Tone
+from gpt_researcher.utils.enum import Tone, ReportType
 from chat.chat import ChatAgentWithMemory
 
 from server.report_store import ReportStore
@@ -287,17 +287,52 @@ async def write_report(research_request: ResearchRequest, research_id: str = Non
         return_researcher=True
     )
 
-    docx_path = await write_md_to_word(report_information[0], research_id)
-    pdf_path = await write_md_to_pdf(report_information[0], research_id)
     if research_request.report_type != "multi_agents":
         report, researcher = report_information
+        if research_request.report_type in [ReportType.DeepResearch.value, "deep_research"]:
+            if "## Deep Research Settings" not in report:
+                breadth = None
+                depth = None
+                if researcher and getattr(researcher, "deep_researcher", None):
+                    breadth = getattr(researcher.deep_researcher, "breadth", None)
+                    depth = getattr(researcher.deep_researcher, "depth", None)
+                if breadth is None and researcher:
+                    breadth = getattr(researcher.cfg, "deep_research_breadth", None)
+                if depth is None and researcher:
+                    depth = getattr(researcher.cfg, "deep_research_depth", None)
+                if breadth is not None and depth is not None:
+                    report = f"## Deep Research Settings\n\n- Depth: {depth}\n- Width: {breadth}\n\n{report}"
+    else:
+        report = report_information
+
+    docx_path = await write_md_to_word(report, research_id)
+    pdf_path = await write_md_to_pdf(report, research_id)
+    if research_request.report_type != "multi_agents":
         graph_path = ""
         json_path = ""
         try:
             if researcher and getattr(researcher, "websocket", None):
                 handler = researcher.websocket
                 if hasattr(handler, "generate_task_graph"):
-                    graph_fs_path = handler.generate_task_graph()
+                    # Prepare research configuration to pass to graph generator
+                    research_config = {}
+                    if researcher and getattr(researcher, "deep_researcher", None):
+                        research_config = {
+                            "depth": getattr(researcher.deep_researcher, "depth", None),
+                            "breadth": getattr(researcher.deep_researcher, "breadth", None),
+                            "concurrency": getattr(researcher.deep_researcher, "concurrency_limit", None),
+                            "report_type": research_request.report_type
+                        }
+                    elif research_request.report_type in [ReportType.DeepResearch.value, "deep_research"]:
+                        # Fallback to config values if deep_researcher not available
+                        research_config = {
+                            "depth": getattr(researcher.cfg, "deep_research_depth", None),
+                            "breadth": getattr(researcher.cfg, "deep_research_breadth", None),
+                            "concurrency": getattr(researcher.cfg, "deep_research_concurrency", None),
+                            "report_type": research_request.report_type
+                        }
+
+                    graph_fs_path = handler.generate_task_graph(research_config)
                     graph_path = urllib.parse.quote(os.path.relpath(graph_fs_path))
                 if hasattr(handler, "log_file"):
                     json_path = urllib.parse.quote(os.path.relpath(handler.log_file))

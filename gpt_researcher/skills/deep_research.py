@@ -60,8 +60,28 @@ class DeepResearchSkill:
         self.research_sources = []  # Track all research sources
         self.context = []  # Track all context
 
-    async def generate_search_queries(self, query: str, num_queries: int = 3) -> List[Dict[str, str]]:
-        """Generate SERP queries for research"""
+    async def generate_search_queries(self, query: str, num_queries: int = 3, target_task: str = None) -> tuple[List[Dict[str, str]], dict]:
+        """Generate SERP queries for research
+
+        Args:
+            query: The query to generate search queries for
+            num_queries: Number of queries to generate
+            target_task: Optional task name to record planning costs to
+
+        Returns:
+            Tuple of (queries list, cost_info dict with tokens and elapsed_ms)
+        """
+        # Track costs for this specific call
+        planning_tokens = 0
+        planning_elapsed_ms = 0
+
+        def cost_tracker(cost):
+            nonlocal planning_tokens, planning_elapsed_ms
+            if isinstance(cost, dict):
+                planning_tokens += cost.get("prompt_tokens", 0) + cost.get("completion_tokens", 0)
+                planning_elapsed_ms += cost.get("elapsed_ms", 0)
+            # Don't record costs here - let the caller decide where to record
+
         messages = [
             {"role": "system", "content": "You are an expert researcher generating search queries."},
             {"role": "user",
@@ -74,7 +94,7 @@ class DeepResearchSkill:
             model=self.researcher.cfg.strategic_llm_model,
             reasoning_effort=self.researcher.cfg.reasoning_effort,
             temperature=0.4,
-            cost_callback=self.researcher.add_costs
+            cost_callback=cost_tracker
         )
 
         lines = response.split('\n')
@@ -93,7 +113,12 @@ class DeepResearchSkill:
         if current_query:
             queries.append(current_query)
 
-        return queries[:num_queries]
+        cost_info = {
+            "tokens": planning_tokens,
+            "elapsed_ms": planning_elapsed_ms
+        }
+
+        return queries[:num_queries], cost_info
 
     async def generate_research_plan(self, query: str, num_questions: int = 3) -> List[str]:
         """Generate follow-up questions to clarify research direction"""
@@ -130,7 +155,7 @@ Format each question on a new line starting with 'Question: '"""}
             model=self.researcher.cfg.strategic_llm_model,
             reasoning_effort=ReasoningEfforts.High.value,
             temperature=0.4,
-            cost_callback=self.researcher.add_costs
+            cost_callback=lambda cost: self.researcher.add_costs(cost, phase="planning")
         )
 
         questions = [q.replace('Question:', '').strip()
@@ -153,7 +178,7 @@ Format each question on a new line starting with 'Question: '"""}
             temperature=0.4,
             reasoning_effort=ReasoningEfforts.High.value,
             max_tokens=1000,
-            cost_callback=self.researcher.add_costs
+            cost_callback=lambda cost: self.researcher.add_costs(cost, phase="research")
         )
 
         lines = response.split('\n')
@@ -216,11 +241,19 @@ Format each question on a new line starting with 'Question: '"""}
         if on_progress:
             on_progress(progress)
 
-        # Generate search queries
+        # Generate search queries and track planning cost
         print(f"🔎 Generating {breadth} search queries...", flush=True)
-        serp_queries = await self.generate_search_queries(query, num_queries=breadth)
+        serp_queries, planning_cost = await self.generate_search_queries(query, num_queries=breadth)
         print(f"✅ Generated {len(serp_queries)} queries: {[q['query'] for q in serp_queries]}", flush=True)
         progress.total_queries = len(serp_queries)
+
+        # Record planning cost to current task (the planner, not sub-tasks)
+        if planning_cost["tokens"] > 0:
+            self.researcher.add_costs({
+                "prompt_tokens": planning_cost["tokens"] // 2,
+                "completion_tokens": planning_cost["tokens"] // 2,
+                "elapsed_ms": planning_cost["elapsed_ms"]
+            }, phase="planning")
 
         all_learnings = learnings.copy()
         all_citations = citations.copy()
@@ -239,6 +272,8 @@ Format each question on a new line starting with 'Question: '"""}
                         on_progress(progress)
 
                     from .. import GPTResearcher
+                    # Use parent_query if provided, otherwise don't set it (will default to empty string)
+                    # This ensures the hierarchy is correctly tracked in logs
                     researcher = GPTResearcher(
                         query=serp_query['query'],
                         report_type=ReportType.ResearchReport.value,
@@ -248,13 +283,16 @@ Format each question on a new line starting with 'Question: '"""}
                         config_path=self.config_path,
                         headers=self.headers,
                         visited_urls=self.visited_urls,
-                        parent_query=parent_query or query,
+                        parent_query=parent_query if parent_query else "",
+                        verbose=self.researcher.verbose,  # Propagate verbose setting
                         # Propagate MCP configuration to nested researchers
                         mcp_configs=self.researcher.mcp_configs,
-                        mcp_strategy=self.researcher.mcp_strategy
+                        mcp_strategy=self.researcher.mcp_strategy,
+                        # Propagate log handler to nested researchers
+                        log_handler=self.researcher.log_handler
                     )
 
-                    # Conduct research
+                    # Conduct research (no planning cost allocation - planning is recorded by the parent task)
                     context = await researcher.conduct_research()
 
                     # Get results and visited URLs

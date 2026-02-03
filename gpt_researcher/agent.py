@@ -163,6 +163,7 @@ class GPTResearcher:
         self.research_costs = 0.0
         self.log_handler = log_handler
         self.prompt_family = get_prompt_family(prompt_family or self.cfg.prompt_family, self.cfg)
+        self._current_phase = "research"  # Track current research phase: "planning", "research", or "summary"
         
         # Process MCP configurations if provided
         self.mcp_configs = mcp_configs
@@ -425,12 +426,25 @@ class GPTResearcher:
             "context_source": "external" if ext_context else "internal"
         })
 
+        # Set phase to summary for report generation
+        original_phase = self._current_phase
+        self._current_phase = "summary"
+
         report = await self.report_generator.write_report(
             existing_headers=existing_headers,
             relevant_written_contents=relevant_written_contents,
             ext_context=ext_context or self.context,
             custom_prompt=custom_prompt
         )
+
+        # Restore original phase
+        self._current_phase = original_phase
+
+        if self.report_type in [ReportType.DeepResearch.value, "deep_research"]:
+            breadth = getattr(self.deep_researcher, "breadth", getattr(self.cfg, "deep_research_breadth", None))
+            depth = getattr(self.deep_researcher, "depth", getattr(self.cfg, "deep_research_depth", None))
+            if breadth is not None and depth is not None:
+                report = f"## Deep Research Settings\n\n- Depth: {depth}\n- Width: {breadth}\n\n{report}"
 
         await self._log_event("research", step="report_completed", details={
             "report_length": len(report)
@@ -653,26 +667,29 @@ class GPTResearcher:
         """
         self.verbose = verbose
 
-    def add_costs(self, cost: float | dict) -> None:
+    def add_costs(self, cost: float | dict, phase: str = None) -> None:
         """Add to the accumulated API costs and log usage details if available.
 
         Args:
             cost: Either a numeric cost (USD) or a dict with keys
                   cost, prompt_tokens, completion_tokens, elapsed_ms, model.
+            phase: The research phase - one of: "planning", "research", "summary"
+                   If not provided, uses the current phase from self._current_phase
         """
+        # Use current phase if not explicitly provided
+        if phase is None:
+            phase = self._current_phase
         if isinstance(cost, (float, int)):
             amount = float(cost)
             self.research_costs += amount
-            if self.log_handler:
-                self._log_event("research", step="cost_update", details={
-                    "cost": amount,
-                    "total_cost": self.research_costs
-                })
             if self.websocket:
                 import asyncio
                 details = {
                     "cost": amount,
-                    "total_cost": self.research_costs
+                    "total_cost": self.research_costs,
+                    "task": self.query,  # 添加任务标识
+                    "parent_query": self.parent_query,  # 添加父查询
+                    "phase": phase  # 添加阶段标识
                 }
                 try:
                     asyncio.create_task(stream_output(
@@ -698,7 +715,10 @@ class GPTResearcher:
             self.research_costs += amount
             details = {
                 "cost": amount,
-                "total_cost": self.research_costs
+                "total_cost": self.research_costs,
+                "task": self.query,  # 添加任务标识
+                "parent_query": self.parent_query,  # 添加父查询
+                "phase": phase  # 添加阶段标识
             }
             if "prompt_tokens" in cost:
                 details["prompt_tokens"] = cost["prompt_tokens"]
@@ -708,8 +728,6 @@ class GPTResearcher:
                 details["elapsed_ms"] = cost["elapsed_ms"]
             if "model" in cost:
                 details["model"] = cost["model"]
-            if self.log_handler:
-                self._log_event("research", step="cost_update", details=details)
             if self.websocket:
                 import asyncio
                 try:

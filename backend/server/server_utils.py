@@ -55,11 +55,11 @@ class CustomLogsHandler:
         # Send to websocket for real-time display
         if self.websocket:
             await self.websocket.send_json(data)
-            
+
         # Read current log file
         with open(self.log_file, 'r') as f:
             log_data = json.load(f)
-            
+
         # Update appropriate section based on data type
         if data.get('type') == 'logs':
             log_data['events'].append({
@@ -70,12 +70,39 @@ class CustomLogsHandler:
         else:
             # Update content section for other types of data
             log_data['content'].update(data)
-            
+
         # Save updated log file
         with open(self.log_file, 'w') as f:
             json.dump(log_data, f, indent=2)
 
-    def generate_task_graph(self) -> str:
+    async def on_research_step(self, step: str, details: Dict[str, Any]) -> None:
+        """Handle research step events from GPTResearcher._log_event"""
+        await self.send_json({
+            "type": "logs",
+            "content": step,
+            "output": f"Research step: {step}",
+            "metadata": details
+        })
+
+    async def on_tool_start(self, tool_name: str, **kwargs) -> None:
+        """Handle tool start events"""
+        await self.send_json({
+            "type": "logs",
+            "content": "tool_start",
+            "output": f"Tool started: {tool_name}",
+            "metadata": kwargs
+        })
+
+    async def on_agent_action(self, action: str, **kwargs) -> None:
+        """Handle agent action events"""
+        await self.send_json({
+            "type": "logs",
+            "content": "agent_action",
+            "output": f"Agent action: {action}",
+            "metadata": kwargs
+        })
+
+    def generate_task_graph(self, research_config: Dict[str, Any] = None) -> str:
         base = os.path.splitext(self.log_file)[0]
         graph_path = base + "_graph.md"
         with open(self.log_file, 'r') as f:
@@ -86,16 +113,65 @@ class CustomLogsHandler:
         report_query = ""
         parent_query_hint = ""
         events = log_data.get("events", [])
+
+        # Extract research configuration from events
+        extracted_config = {
+            "depth": None,
+            "breadth": None,
+            "concurrency": None,
+            "report_type": None
+        }
+
+        # Override with provided config if available
+        if research_config:
+            extracted_config.update(research_config)
+
+        # Try to extract config from log events
+        for ev in events:
+            data = ev.get("data", {})
+            if data.get("type") == "logs":
+                content = data.get("content")
+                meta = data.get("metadata")
+
+                # Extract from deep_research_initialize event
+                if content == "deep_research_initialize" and isinstance(meta, dict):
+                    if meta.get("depth") is not None:
+                        extracted_config["depth"] = meta.get("depth")
+                    if meta.get("breadth") is not None:
+                        extracted_config["breadth"] = meta.get("breadth")
+                    if meta.get("concurrency") is not None:
+                        extracted_config["concurrency"] = meta.get("concurrency")
+                    if meta.get("type") == "deep_research":
+                        extracted_config["report_type"] = "deep_research"
+
+                # Also check for deep_research_start event
+                if content == "deep_research_start" and isinstance(meta, dict):
+                    if meta.get("depth") is not None:
+                        extracted_config["depth"] = meta.get("depth")
+                    if meta.get("breadth") is not None:
+                        extracted_config["breadth"] = meta.get("breadth")
+                    if meta.get("concurrency") is not None:
+                        extracted_config["concurrency"] = meta.get("concurrency")
+                    extracted_config["report_type"] = "deep_research"
         
         # Track tasks and their relationships
         tasks: Dict[str, Dict[str, Any]] = {}
         # current task for source mapping
         current: str | None = None
-        
+
         # Helper to ensure task exists
         def get_task(name):
             if name not in tasks:
-                tasks[name] = {"parent": None, "children": [], "sources": [], "tokens": 0, "elapsed_ms": 0}
+                tasks[name] = {
+                    "parent": None,
+                    "children": [],
+                    "sources": [],
+                    "tokens": 0,  # Total tokens (for backward compatibility)
+                    "tokens_planning": 0,  # Planning phase tokens
+                    "tokens_research": 0,  # Research phase tokens
+                    "tokens_summary": 0,   # Summary phase tokens
+                    "elapsed_ms": 0
+                }
             return tasks[name]
 
         # Initialize root task
@@ -178,13 +254,33 @@ class CustomLogsHandler:
 
             elif content == "cost_update":
                 meta = data.get("metadata")
-                if current and isinstance(meta, dict):
+                if isinstance(meta, dict):
                     pt = meta.get("prompt_tokens") or 0
                     ct = meta.get("completion_tokens") or 0
                     el = meta.get("elapsed_ms") or 0
-                    task = get_task(current)
-                    task["tokens"] += (pt + ct)
-                    task["elapsed_ms"] += el
+                    phase = meta.get("phase", "research")  # Get phase, default to "research"
+
+                    # Try to get task identifier from metadata first
+                    task_id = meta.get("task") or meta.get("query")
+
+                    # Fallback to current if no explicit task identifier
+                    if not task_id:
+                        task_id = current
+
+                    # Only record if we have a valid task identifier
+                    if task_id:
+                        task = get_task(task_id)
+                        tokens_count = pt + ct
+                        task["tokens"] += tokens_count
+                        task["elapsed_ms"] += el
+
+                        # Record phase-specific tokens
+                        if phase == "planning":
+                            task["tokens_planning"] += tokens_count
+                        elif phase == "research":
+                            task["tokens_research"] += tokens_count
+                        elif phase == "summary":
+                            task["tokens_summary"] += tokens_count
             
             elif content in ("writing_report", "report_written"):
                 if not report_query:
@@ -194,17 +290,52 @@ class CustomLogsHandler:
                         report_query = m.group(1)
                         get_task(report_query)
         
+        # --- Filter and Clean Task Data ---
+        # 1. Remove tasks with zero tokens (internal subqueries that were not actually executed)
+        # If a zero-token task has children, promote those children to its parent
+        tasks_to_remove = []
+        for name, task in list(tasks.items()):
+            if task["tokens"] == 0:
+                parent_name = task["parent"]
+                children = task["children"]
+
+                # Promote children to the parent level
+                if parent_name and parent_name in tasks:
+                    parent_task = tasks[parent_name]
+                    # Remove this task from parent's children
+                    if name in parent_task["children"]:
+                        parent_task["children"].remove(name)
+                    # Add this task's children to parent
+                    for child in children:
+                        if child not in parent_task["children"]:
+                            parent_task["children"].append(child)
+                        # Update child's parent reference
+                        if child in tasks:
+                            tasks[child]["parent"] = parent_name
+                elif not parent_name and children:
+                    # If no parent, children become orphans (will be handled later)
+                    for child in children:
+                        if child in tasks:
+                            tasks[child]["parent"] = ""
+
+                tasks_to_remove.append(name)
+
+        # Remove all zero-token tasks
+        for name in tasks_to_remove:
+            del tasks[name]
+
+        # 2. Remove dangling references in children lists
+        for task in tasks.values():
+            task["children"] = [child for child in task["children"] if child in tasks]
+
         # --- Tree Reconstruction Logic ---
-        # 1. Collect all potential tasks
+        # 3. Collect remaining tasks
         all_task_names = set(tasks.keys())
-        
-        # 2. Identify root candidates (tasks with no parent)
+
+        # 4. Identify root candidates (tasks with no parent)
         roots = [name for name in all_task_names if not tasks[name]["parent"]]
-        
-        # 3. Heuristic: If multiple roots exist, and one of them is the main query, 
-        #    assume others are likely children of the main query if they are not explicitly disconnected.
-        #    However, in deep research, subtasks SHOULD have parents.
-        #    If they don't, it's a data gap. We attach them to Main Query for visualization.
+
+        # 5. Determine the main query root
         if not query and report_query:
             query = report_query
         if not query and parent_query_hint:
@@ -212,12 +343,20 @@ class CustomLogsHandler:
         if not query and len(roots) == 1:
             query = roots[0]
         if not query:
-            root_with_children = [name for name in roots if tasks.get(name, {}).get("children")]
-            if len(root_with_children) == 1:
+            # Find root with the most children
+            root_with_children = sorted(
+                [name for name in roots if tasks.get(name, {}).get("children")],
+                key=lambda x: len(tasks[x]["children"]),
+                reverse=True
+            )
+            if root_with_children:
                 query = root_with_children[0]
+
+        # 6. Attach orphan roots to the main query
+        # Only attach if they don't already have a clear parent relationship
         if query and query in tasks:
             for root in roots:
-                if root != query:
+                if root != query and not tasks[root]["parent"]:
                     tasks[root]["parent"] = query
                     if root not in tasks[query]["children"]:
                         tasks[query]["children"].append(root)
@@ -227,24 +366,51 @@ class CustomLogsHandler:
         lines.append(f"# 任务执行结构树")
         lines.append(f"> 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
         lines.append("")
+
+        # Add research configuration section if available
+        has_config = any(v is not None for v in [extracted_config.get("depth"), extracted_config.get("breadth")])
+        if has_config:
+            lines.append("## 研究配置")
+            lines.append("")
+            if extracted_config.get("report_type"):
+                lines.append(f"- **报告类型**: {extracted_config['report_type']}")
+            if extracted_config.get("depth") is not None:
+                lines.append(f"- **深度 (Depth)**: {extracted_config['depth']}")
+            if extracted_config.get("breadth") is not None:
+                lines.append(f"- **宽度 (Breadth)**: {extracted_config['breadth']}")
+            if extracted_config.get("concurrency") is not None:
+                lines.append(f"- **并发数 (Concurrency)**: {extracted_config['concurrency']}")
+            lines.append("")
         
         def write_task_node(name, depth=0):
             indent = "  " * depth
             task = tasks.get(name)
             if not task:
                 return
-            
+
             # Task Title
             # Use different icons for different depths to visually distinguish
             icon = "🟢" if depth == 0 else ("🔵" if depth == 1 else "🟣")
             lines.append(f"{indent}- {icon} **{name}**")
-            
-            # Metrics
-            metrics = [f"Tokens: {task['tokens']}"]
+
+            # Metrics - Total
+            metrics = [f"Total Tokens: {task['tokens']}"]
             if task["elapsed_ms"] > 0:
                 metrics.append(f"Time: {task['elapsed_ms']}ms")
             lines.append(f"{indent}  - 📊 " + ", ".join(metrics))
-            
+
+            # Phase-specific tokens breakdown
+            phase_metrics = []
+            if task["tokens_planning"] > 0:
+                phase_metrics.append(f"📋 Planning: {task['tokens_planning']}")
+            if task["tokens_research"] > 0:
+                phase_metrics.append(f"🔬 Research: {task['tokens_research']}")
+            if task["tokens_summary"] > 0:
+                phase_metrics.append(f"📝 Summary: {task['tokens_summary']}")
+
+            if phase_metrics:
+                lines.append(f"{indent}    - " + " | ".join(phase_metrics))
+
             # Sources
             lines.append(f"{indent}  - 🔗 **来源**:")
             if task["sources"]:
@@ -252,7 +418,7 @@ class CustomLogsHandler:
                     lines.append(f"{indent}    - <{u}>")
             else:
                 lines.append(f"{indent}    - 无")
-            
+
             # Children - strictly nested
             if task["children"]:
                 for child in task["children"]:
@@ -373,7 +539,9 @@ async def handle_start_command(websocket, data: str, manager):
     file_paths = await generate_report_files(report, sanitized_filename)
     # Add JSON log path to file_paths
     file_paths["json"] = os.path.relpath(logs_handler.log_file)
-    graph_path = logs_handler.generate_task_graph()
+    # Pass report_type to generate_task_graph for configuration extraction
+    research_config = {"report_type": report_type}
+    graph_path = logs_handler.generate_task_graph(research_config)
     file_paths["task_graph_md"] = os.path.relpath(graph_path)
     await send_file_paths(websocket, file_paths)
 
