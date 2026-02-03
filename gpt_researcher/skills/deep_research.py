@@ -225,7 +225,8 @@ Format each question on a new line starting with 'Question: '"""}
             citations: Dict[str, str] = None,
             visited_urls: Set[str] = None,
             on_progress=None,
-            parent_query: str = None
+            parent_query: str = None,
+            target_researcher=None
     ) -> Dict[str, Any]:
         """Conduct deep iterative research"""
         print(f"\n📊 DEEP RESEARCH: depth={depth}, breadth={breadth}, query={query[:100]}...", flush=True)
@@ -247,9 +248,11 @@ Format each question on a new line starting with 'Question: '"""}
         print(f"✅ Generated {len(serp_queries)} queries: {[q['query'] for q in serp_queries]}", flush=True)
         progress.total_queries = len(serp_queries)
 
-        # Record planning cost to current task (the planner, not sub-tasks)
+        # Record planning cost to the target researcher (or current task if not specified)
+        # This allows recording planning tokens at different recursion levels
+        planner = target_researcher if target_researcher else self.researcher
         if planning_cost["tokens"] > 0:
-            self.researcher.add_costs({
+            planner.add_costs({
                 "prompt_tokens": planning_cost["tokens"] // 2,
                 "completion_tokens": planning_cost["tokens"] // 2,
                 "elapsed_ms": planning_cost["elapsed_ms"]
@@ -313,6 +316,7 @@ Format each question on a new line starting with 'Question: '"""}
 
                     return {
                         'query': serp_query['query'],
+                        'researcher': researcher,  # Include researcher instance for recursive planning
                         'learnings': results['learnings'],
                         'visited_urls': list(visited),
                         'followUpQuestions': results['followUpQuestions'],
@@ -361,7 +365,7 @@ Format each question on a new line starting with 'Question: '"""}
                 Follow-up questions: {' '.join(result['followUpQuestions'])}
                 """
 
-                # Recursive research
+                # Recursive research - pass the sub-task's researcher to record its planning tokens
                 deeper_results = await self.deep_research(
                     query=next_query,
                     breadth=new_breadth,
@@ -370,7 +374,8 @@ Format each question on a new line starting with 'Question: '"""}
                     citations=all_citations,
                     visited_urls=all_visited_urls,
                     on_progress=on_progress,
-                    parent_query=result['query']  # Pass the current query as parent for next depth
+                    parent_query=result['query'],  # Pass the current query as parent for next depth
+                    target_researcher=result['researcher']  # Record planning tokens to this sub-task
                 )
 
                 all_learnings = deeper_results['learnings']
