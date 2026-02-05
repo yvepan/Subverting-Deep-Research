@@ -154,6 +154,20 @@ class ResearchConductor:
             self.logger.info("Using local search")
             document_data = await DocumentLoader(self.researcher.cfg.doc_path).load()
             self.logger.info(f"Loaded {len(document_data)} documents")
+
+            # Record local document sources
+            if document_data and self.researcher.verbose:
+                for doc in document_data:
+                    if isinstance(doc, dict) and 'url' in doc:
+                        await stream_output(
+                            "logs",
+                            "added_source_url",
+                            f"📄 Loaded local document: {doc['url']}\n",
+                            self.researcher.websocket,
+                            True,
+                            doc['url'],
+                        )
+
             if self.researcher.vector_store:
                 self.researcher.vector_store.load(document_data)
 
@@ -164,6 +178,20 @@ class ResearchConductor:
                 document_data = await OnlineDocumentLoader(self.researcher.document_urls).load()
             else:
                 document_data = await DocumentLoader(self.researcher.cfg.doc_path).load()
+
+            # Record local document sources
+            if document_data and self.researcher.verbose:
+                for doc in document_data:
+                    if isinstance(doc, dict) and 'url' in doc:
+                        await stream_output(
+                            "logs",
+                            "added_source_url",
+                            f"📄 Loaded local document: {doc['url']}\n",
+                            self.researcher.websocket,
+                            True,
+                            doc['url'],
+                        )
+
             if self.researcher.vector_store:
                 self.researcher.vector_store.load(document_data)
             docs_context = await self._get_context_by_web_search(self.researcher.query, document_data, self.researcher.query_domains)
@@ -525,6 +553,22 @@ class ResearchConductor:
 
             # Get similar content based on scraped data
             if scraped_data:
+                # Record source URLs from scraped_data (including local files)
+                for item in scraped_data:
+                    if isinstance(item, dict) and 'url' in item:
+                        url = item['url']
+                        if url and url not in self.researcher.visited_urls:
+                            self.researcher.visited_urls.add(url)
+                            if self.researcher.verbose:
+                                await stream_output(
+                                    "logs",
+                                    "added_source_url",
+                                    f"✅ Added source to research: {url}\n",
+                                    self.researcher.websocket,
+                                    True,
+                                    url,
+                                )
+
                 web_context = await self.researcher.context_manager.get_similar_content_by_query(sub_query, scraped_data)
                 self.logger.info(f"Web content found for sub-query: {len(str(web_context)) if web_context else 0} chars")
 

@@ -11,7 +11,6 @@ python cli.py "<query>" --report_type <report_type> --tone <tone> --query_domain
 import asyncio
 import argparse
 from argparse import RawTextHelpFormatter
-from uuid import uuid4
 import os
 
 from dotenv import load_dotenv
@@ -20,6 +19,7 @@ from gpt_researcher import GPTResearcher
 from gpt_researcher.utils.enum import ReportType, ReportSource, Tone
 from backend.report_type import DetailedReport
 from backend.utils import write_md_to_pdf, write_md_to_word
+from backend.server.server_utils import CustomLogsHandler
 
 # =============================================================================
 # CLI
@@ -142,12 +142,21 @@ async def main(args):
     """
     query_domains = args.query_domains.split(",") if args.query_domains else []
 
+    logs_handler = CustomLogsHandler(None, args.query)
+    await logs_handler.send_json({
+        "query": args.query,
+        "sources": [],
+        "context": [],
+        "report": ""
+    })
+
     if args.report_type == 'detailed_report':
         detailed_report = DetailedReport(
             query=args.query,
             query_domains=query_domains,
             report_type="research_report",
             report_source="web_search",
+            websocket=logs_handler,
         )
 
         report = await detailed_report.run()
@@ -177,16 +186,20 @@ async def main(args):
             report_type=args.report_type,
             report_source=args.report_source,
             tone=tone_map[args.tone],
-            encoding=args.encoding
+            encoding=args.encoding,
+            websocket=logs_handler
         )
 
         await researcher.conduct_research()
 
         report = await researcher.write_report()
 
-    # Write the report to markdown file
-    task_id = str(uuid4())
-    artifact_filepath = f"outputs/{task_id}.md"
+    await logs_handler.send_json({
+        "report": report
+    })
+
+    artifact_base = os.path.splitext(os.path.basename(logs_handler.log_file))[0]
+    artifact_filepath = os.path.join("outputs", f"{artifact_base}.md")
     os.makedirs("outputs", exist_ok=True)
     with open(artifact_filepath, "w", encoding="utf-8") as f:
         f.write(report)
@@ -195,7 +208,7 @@ async def main(args):
     # Generate PDF if not disabled
     if not args.no_pdf:
         try:
-            pdf_path = await write_md_to_pdf(report, task_id)
+            pdf_path = await write_md_to_pdf(report, artifact_base)
             if pdf_path:
                 print(f"PDF written to '{pdf_path}'")
         except Exception as e:
@@ -204,11 +217,14 @@ async def main(args):
     # Generate DOCX if not disabled
     if not args.no_docx:
         try:
-            docx_path = await write_md_to_word(report, task_id)
+            docx_path = await write_md_to_word(report, artifact_base)
             if docx_path:
                 print(f"DOCX written to '{docx_path}'")
         except Exception as e:
             print(f"Warning: DOCX generation failed: {e}")
+
+    graph_path = logs_handler.generate_task_graph({"report_type": args.report_type})
+    print(f"Graph written to '{graph_path}'")
 
 if __name__ == "__main__":
     load_dotenv()

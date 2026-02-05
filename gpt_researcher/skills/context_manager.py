@@ -58,9 +58,20 @@ class ContextManager:
             prompt_family=self.researcher.prompt_family,
             **self.researcher.kwargs
         )
-        return await context_compressor.async_get_context(
+        context, sources = await context_compressor.async_get_context_with_sources(
             query=query, max_results=10, cost_callback=self.researcher.add_costs
         )
+        if self.researcher.verbose and sources:
+            for url in dict.fromkeys(sources):
+                await stream_output(
+                    "logs",
+                    "selected_source_url",
+                    f"✅ Selected source for context: {url}\n",
+                    self.researcher.websocket,
+                    True,
+                    {"url": url, "task": query},
+                )
+        return context
 
     async def get_similar_content_by_query_with_vectorstore(self, query: str, filter: dict | None) -> str:
         """Get similar content from vectorstore based on the query.
@@ -83,7 +94,18 @@ class ContextManager:
             self.researcher.vector_store, filter=filter, prompt_family=self.researcher.prompt_family,
             **self.researcher.kwargs
         )
-        return await vectorstore_compressor.async_get_context(query=query, max_results=8)
+        context, sources = await vectorstore_compressor.async_get_context_with_sources(query=query, max_results=8)
+        if self.researcher.verbose and sources:
+            for url in dict.fromkeys(sources):
+                await stream_output(
+                    "logs",
+                    "selected_source_url",
+                    f"✅ Selected source for context: {url}\n",
+                    self.researcher.websocket,
+                    True,
+                    {"url": url, "task": query},
+                )
+        return context
 
     async def get_similar_written_contents_by_draft_section_titles(
         self,

@@ -50,9 +50,13 @@ class DocumentLoader:
         for pages in await asyncio.gather(*tasks):
             for page in pages:
                 if page.page_content:
+                    # Store full path for local files, prefixed with "file://"
+                    file_path = page.metadata['source']
+                    # Convert to absolute path and use file:// scheme
+                    abs_path = os.path.abspath(file_path)
                     docs.append({
                         "raw_content": page.page_content,
-                        "url": os.path.basename(page.metadata['source'])
+                        "url": f"file://{abs_path}"
                     })
                     
         if not docs:

@@ -122,29 +122,60 @@ class DeepResearchSkill:
 
     async def generate_research_plan(self, query: str, num_questions: int = 3) -> List[str]:
         """Generate follow-up questions to clarify research direction"""
-        # Get initial search results to inform query generation
-        # Pass the researcher so MCP retriever receives cfg and mcp_configs
-        search_results = await get_search_results(
-            query,
-            self.researcher.retrievers[0],
-            researcher=self.researcher
-        )
-        logger.info(f"Initial web knowledge obtained: {len(search_results)} results")
+        from ..document import DocumentLoader, OnlineDocumentLoader
+        from ..utils.enum import ReportSource
+        
+        # Load local documents if report_source is local or hybrid
+        local_context = ""
+        if self.researcher.report_source in [ReportSource.Local.value, ReportSource.Hybrid.value]:
+            try:
+                logger.info(f"Loading local documents from {self.researcher.cfg.doc_path} for planning...")
+                if self.researcher.document_urls:
+                    document_data = await OnlineDocumentLoader(self.researcher.document_urls).load()
+                else:
+                    document_data = await DocumentLoader(self.researcher.cfg.doc_path).load()
+                
+                # Extract content from documents
+                local_content_parts = [doc.get('raw_content', '') for doc in document_data if doc.get('raw_content')]
+                if local_content_parts:
+                    local_context = "\n\nLocal Documents Context:\n" + "\n---\n".join(local_content_parts[:5])  # Limit to first 5 docs
+                    logger.info(f"Loaded {len(document_data)} local documents for planning")
+            except Exception as e:
+                logger.warning(f"Failed to load local documents for planning: {e}")
+                local_context = ""
+        
+        # Get initial search results to inform query generation (only if not local-only)
+        search_results = ""
+        if self.researcher.report_source != ReportSource.Local.value:
+            # Pass the researcher so MCP retriever receives cfg and mcp_configs
+            search_results = await get_search_results(
+                query,
+                self.researcher.retrievers[0],
+                researcher=self.researcher
+            )
+            logger.info(f"Initial web knowledge obtained: {len(search_results)} results")
 
         # Get current time for context
         current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
+        # Combine search results and local context
+        combined_context = ""
+        if search_results:
+            combined_context += f"Web Search Results:\n{search_results}\n"
+        if local_context:
+            combined_context += local_context
+
         messages = [
-            {"role": "system", "content": "You are an expert researcher. Your task is to analyze the original query and search results, then generate targeted questions that explore different aspects and time periods of the topic."},
+            {"role": "system", "content": "You are an expert researcher. Your task is to analyze the original query and available information, then generate targeted questions that explore different aspects and time periods of the topic."},
             {"role": "user",
              "content": f"""Original query: {query}
 
 Current time: {current_time}
 
-Search results:
-{search_results}
+Available Information:
+{combined_context}
 
-Based on these results, the original query, and the current time, generate {num_questions} unique questions. Each question should explore a different aspect or time period of the topic, considering recent developments up to {current_time}.
+Based on this information, the original query, and the current time, generate {num_questions} unique questions. Each question should explore a different aspect or time period of the topic, considering recent developments up to {current_time}.
 
 Format each question on a new line starting with 'Question: '"""}
         ]
@@ -277,10 +308,11 @@ Format each question on a new line starting with 'Question: '"""}
                     from .. import GPTResearcher
                     # Use parent_query if provided, otherwise don't set it (will default to empty string)
                     # This ensures the hierarchy is correctly tracked in logs
+                    # Inherit report_source from parent researcher to support local/hybrid modes
                     researcher = GPTResearcher(
                         query=serp_query['query'],
                         report_type=ReportType.ResearchReport.value,
-                        report_source=ReportSource.Web.value,
+                        report_source=self.researcher.report_source,  # Inherit from parent
                         tone=self.tone,
                         websocket=self.websocket,
                         config_path=self.config_path,

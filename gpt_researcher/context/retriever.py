@@ -20,7 +20,11 @@ class SearchAPIRetriever(BaseRetriever):
                 page_content=page.get("raw_content", ""),
                 metadata={
                     "title": page.get("title", ""),
-                    "source": page.get("url", ""),
+                    "source": page.get("url")
+                    or page.get("source")
+                    or page.get("href")
+                    or page.get("link")
+                    or (page.get("metadata", {}) or {}).get("source", ""),
                 },
             )
             for page in self.pages

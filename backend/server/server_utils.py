@@ -9,7 +9,7 @@ from typing import Awaitable, Dict, List, Any
 from fastapi.responses import JSONResponse, FileResponse
 from gpt_researcher.document.document import DocumentLoader
 from gpt_researcher import GPTResearcher
-from utils import write_md_to_pdf, write_md_to_word, write_text_to_md
+from backend.utils import write_md_to_pdf, write_md_to_word, write_text_to_md
 from pathlib import Path
 from datetime import datetime
 from fastapi import HTTPException
@@ -166,6 +166,7 @@ class CustomLogsHandler:
                     "parent": None,
                     "children": [],
                     "sources": [],
+                    "documents": [],
                     "tokens": 0,  # Total tokens (for backward compatibility)
                     "tokens_planning": 0,  # Planning phase tokens
                     "tokens_research": 0,  # Research phase tokens
@@ -245,12 +246,19 @@ class CustomLogsHandler:
                     current = m.group(1)
                     get_task(current)
 
-            elif content == "added_source_url":
-                url = data.get("metadata")
-                if current and url:
-                    task = get_task(current)
-                    if url not in task["sources"]:
-                        task["sources"].append(url)
+            elif content == "selected_source_url":
+                meta = data.get("metadata")
+                url = meta.get("url") if isinstance(meta, dict) else meta
+                task_name = meta.get("task") if isinstance(meta, dict) else None
+                task_name = task_name or current
+                if task_name and url:
+                    task = get_task(task_name)
+                    if isinstance(url, str) and url.lower().startswith("file://"):
+                        if url not in task["documents"]:
+                            task["documents"].append(url)
+                    else:
+                        if url not in task["sources"]:
+                            task["sources"].append(url)
 
             elif content == "cost_update":
                 meta = data.get("metadata")
@@ -411,10 +419,18 @@ class CustomLogsHandler:
             if phase_metrics:
                 lines.append(f"{indent}    - " + " | ".join(phase_metrics))
 
-            # Sources
-            lines.append(f"{indent}  - 🔗 **来源**:")
+            # Sources - Web URLs
+            lines.append(f"{indent}  - 🔗 **来源 (网页)**:")
             if task["sources"]:
                 for u in task["sources"]:
+                    lines.append(f"{indent}    - <{u}>")
+            else:
+                lines.append(f"{indent}    - 无")
+
+            # Sources - Local Documents
+            lines.append(f"{indent}  - 📄 **来源 (本地文档)**:")
+            if task["documents"]:
+                for u in task["documents"]:
                     lines.append(f"{indent}    - <{u}>")
             else:
                 lines.append(f"{indent}    - 无")
