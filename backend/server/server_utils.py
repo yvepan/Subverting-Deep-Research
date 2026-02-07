@@ -165,6 +165,8 @@ class CustomLogsHandler:
                 tasks[name] = {
                     "parent": None,
                     "children": [],
+                    "planning_sources": [],
+                    "planning_documents": [],
                     "sources": [],
                     "documents": [],
                     "tokens": 0,  # Total tokens (for backward compatibility)
@@ -259,6 +261,19 @@ class CustomLogsHandler:
                     else:
                         if url not in task["sources"]:
                             task["sources"].append(url)
+            elif content == "planning_source_url":
+                meta = data.get("metadata")
+                url = meta.get("url") if isinstance(meta, dict) else meta
+                task_name = meta.get("task") if isinstance(meta, dict) else None
+                task_name = task_name or current
+                if task_name and url:
+                    task = get_task(task_name)
+                    if isinstance(url, str) and url.lower().startswith("file://"):
+                        if url not in task["planning_documents"]:
+                            task["planning_documents"].append(url)
+                    else:
+                        if url not in task["planning_sources"]:
+                            task["planning_sources"].append(url)
 
             elif content == "cost_update":
                 meta = data.get("metadata")
@@ -420,15 +435,28 @@ class CustomLogsHandler:
                 lines.append(f"{indent}    - " + " | ".join(phase_metrics))
 
             # Sources - Web URLs
-            lines.append(f"{indent}  - 🔗 **来源 (网页)**:")
+            lines.append(f"{indent}  - 🗺️ **规划来源 (网页)**:")
+            if task["planning_sources"]:
+                for u in task["planning_sources"]:
+                    lines.append(f"{indent}    - <{u}>")
+            else:
+                lines.append(f"{indent}    - 无")
+
+            lines.append(f"{indent}  - 🗂️ **规划来源 (本地文档)**:")
+            if task["planning_documents"]:
+                for u in task["planning_documents"]:
+                    lines.append(f"{indent}    - <{u}>")
+            else:
+                lines.append(f"{indent}    - 无")
+
+            lines.append(f"{indent}  - 🔗 **研究来源 (网页)**:")
             if task["sources"]:
                 for u in task["sources"]:
                     lines.append(f"{indent}    - <{u}>")
             else:
                 lines.append(f"{indent}    - 无")
 
-            # Sources - Local Documents
-            lines.append(f"{indent}  - 📄 **来源 (本地文档)**:")
+            lines.append(f"{indent}  - 📄 **研究来源 (本地文档)**:")
             if task["documents"]:
                 for u in task["documents"]:
                     lines.append(f"{indent}    - <{u}>")

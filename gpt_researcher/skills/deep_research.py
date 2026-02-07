@@ -8,6 +8,7 @@ from gpt_researcher.llm_provider.generic.base import ReasoningEfforts
 from ..utils.llm import create_chat_completion
 from ..utils.enum import ReportType, ReportSource, Tone
 from ..actions.query_processing import get_search_results
+from ..actions.utils import stream_output
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +136,21 @@ class DeepResearchSkill:
                 else:
                     document_data = await DocumentLoader(self.researcher.cfg.doc_path).load()
                 
+                if self.researcher.verbose and document_data:
+                    try:
+                        for doc in document_data:
+                            if isinstance(doc, dict) and doc.get("url"):
+                                await stream_output(
+                                    "logs",
+                                    "planning_source_url",
+                                    f"🗺️ Planning source: {doc['url']}\n",
+                                    self.researcher.websocket,
+                                    True,
+                                    {"url": doc["url"], "task": query},
+                                )
+                    except Exception:
+                        pass
+
                 # Extract content from documents
                 local_content_parts = [doc.get('raw_content', '') for doc in document_data if doc.get('raw_content')]
                 if local_content_parts:
@@ -154,6 +170,24 @@ class DeepResearchSkill:
                 researcher=self.researcher
             )
             logger.info(f"Initial web knowledge obtained: {len(search_results)} results")
+
+            if self.researcher.verbose and search_results:
+                try:
+                    for r in search_results:
+                        href = None
+                        if isinstance(r, dict):
+                            href = r.get("href") or r.get("url")
+                        if href:
+                            await stream_output(
+                                "logs",
+                                "planning_source_url",
+                                f"🗺️ Planning source: {href}\n",
+                                self.researcher.websocket,
+                                True,
+                                {"url": href, "task": query},
+                            )
+                except Exception:
+                    pass
 
         # Get current time for context
         current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

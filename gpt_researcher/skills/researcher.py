@@ -59,8 +59,47 @@ class ResearchConductor:
             self.researcher.websocket,
         )
 
+        # Log planning sources from local documents if applicable
+        if self.researcher.report_source in [ReportSource.Local.value, ReportSource.Hybrid.value]:
+            try:
+                if self.researcher.document_urls:
+                    document_data = await OnlineDocumentLoader(self.researcher.document_urls).load()
+                else:
+                    document_data = await DocumentLoader(self.researcher.cfg.doc_path).load()
+                if document_data and self.researcher.verbose:
+                    for doc in document_data:
+                        if isinstance(doc, dict) and 'url' in doc:
+                            await stream_output(
+                                "logs",
+                                "planning_source_url",
+                                f"🗺️ Planning source: {doc['url']}\n",
+                                self.researcher.websocket,
+                                True,
+                                {"url": doc["url"], "task": query},
+                            )
+            except Exception:
+                pass
+
         search_results = await get_search_results(query, self.researcher.retrievers[0], query_domains, researcher=self.researcher)
         self.logger.info(f"Initial search results obtained: {len(search_results)} results")
+
+        if self.researcher.verbose and search_results:
+            try:
+                for r in search_results:
+                    href = None
+                    if isinstance(r, dict):
+                        href = r.get("href") or r.get("url")
+                    if href:
+                        await stream_output(
+                            "logs",
+                            "planning_source_url",
+                            f"🗺️ Planning source: {href}\n",
+                            self.researcher.websocket,
+                            True,
+                            {"url": href, "task": query},
+                        )
+            except Exception:
+                pass
 
         await stream_output(
             "logs",
@@ -1031,4 +1070,3 @@ class ResearchConductor:
                     "progress": progress
                 }
             )
-
