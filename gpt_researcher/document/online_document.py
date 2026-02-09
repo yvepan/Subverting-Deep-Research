@@ -23,9 +23,10 @@ class OnlineDocumentLoader:
             pages = await self._download_and_process(url)
             for page in pages:
                 if page.page_content:
+                    # Use the original URL instead of temporary file path
                     docs.append({
                         "raw_content": page.page_content,
-                        "url": page.metadata.get("source")
+                        "url": url
                     })
 
         if not docs:

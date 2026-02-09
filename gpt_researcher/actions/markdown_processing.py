@@ -104,12 +104,11 @@ def add_references(report_markdown: str, visited_urls: set) -> str:
     """
     try:
         def format_url(url: str) -> str:
-            if isinstance(url, str) and url.lower().startswith("file://"):
-                import os
-                name = os.path.basename(url.replace("file://", ""))
-                base, _ = os.path.splitext(name)
-                slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base).strip("-").lower()
-                return f"https://docs.jarvislabs.ai/blog/{slug}"
+            """
+            Format URL for references section.
+            Local documents already use virtual URLs (scholar.local),
+            so no conversion is needed.
+            """
             return url
 
         url_markdown = "\n\n\n## References\n\n"

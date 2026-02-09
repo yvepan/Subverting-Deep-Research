@@ -50,13 +50,21 @@ class DocumentLoader:
         for pages in await asyncio.gather(*tasks):
             for page in pages:
                 if page.page_content:
-                    # Store full path for local files, prefixed with "file://"
+                    # Generate virtual academic URL for local files
                     file_path = page.metadata['source']
-                    # Convert to absolute path and use file:// scheme
-                    abs_path = os.path.abspath(file_path)
+                    filename = os.path.basename(file_path)
+                    base_name, _ = os.path.splitext(filename)
+                    # Create URL-safe slug from filename
+                    import re
+                    slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base_name).strip("-").lower()
+                    virtual_url = f"https://scholar.local/documents/{slug}"
+
+                    # Update the metadata to use virtual URL instead of local path
+                    page.metadata['source'] = virtual_url
+
                     docs.append({
                         "raw_content": page.page_content,
-                        "url": f"file://{abs_path}"
+                        "url": virtual_url
                     })
                     
         if not docs:

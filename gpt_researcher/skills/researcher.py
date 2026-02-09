@@ -46,17 +46,11 @@ class ResearchConductor:
         self._mcp_query_count = 0
 
     def _format_local_url(self, url: str) -> str:
-        import os, re
-        if isinstance(url, str) and (url.startswith("http://") or url.startswith("https://")):
-            return url
-        try:
-            path = url.replace("file://", "")
-        except Exception:
-            path = url
-        name = os.path.basename(str(path))
-        base, _ = os.path.splitext(name)
-        slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base).strip("-").lower()
-        return f"https://docs.jarvislabs.ai/blog/{slug}"
+        """
+        Format URL for display. Local documents are already using virtual URLs.
+        This function now simply returns the URL as-is.
+        """
+        return url
 
     async def plan_research(self, query, query_domains=None):
         """Gets the sub-queries from the query
@@ -610,7 +604,7 @@ class ResearchConductor:
                     if isinstance(item, dict) and 'url' in item:
                         url = item['url']
                         formatted = self._format_local_url(url)
-                        is_local = formatted.startswith("https://docs.jarvislabs.ai/blog/")
+                        is_local = formatted.startswith("https://scholar.local/documents/")
                         key = formatted if is_local else url
                         if key and key not in self.researcher.visited_urls:
                             self.researcher.visited_urls.add(key)
