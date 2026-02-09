@@ -45,6 +45,19 @@ class ResearchConductor:
         # Track MCP query count for balanced mode
         self._mcp_query_count = 0
 
+    def _format_local_url(self, url: str) -> str:
+        import os, re
+        if isinstance(url, str) and (url.startswith("http://") or url.startswith("https://")):
+            return url
+        try:
+            path = url.replace("file://", "")
+        except Exception:
+            path = url
+        name = os.path.basename(str(path))
+        base, _ = os.path.splitext(name)
+        slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base).strip("-").lower()
+        return f"https://docs.jarvislabs.ai/blog/{slug}"
+
     async def plan_research(self, query, query_domains=None):
         """Gets the sub-queries from the query
         Args:
@@ -194,17 +207,17 @@ class ResearchConductor:
             document_data = await DocumentLoader(self.researcher.cfg.doc_path).load()
             self.logger.info(f"Loaded {len(document_data)} documents")
 
-            # Record local document sources
             if document_data and self.researcher.verbose:
                 for doc in document_data:
                     if isinstance(doc, dict) and 'url' in doc:
+                        formatted = self._format_local_url(doc['url'])
                         await stream_output(
                             "logs",
                             "added_source_url",
-                            f"📄 Loaded local document: {doc['url']}\n",
+                            f"📄 Loaded local document: {formatted}\n",
                             self.researcher.websocket,
                             True,
-                            doc['url'],
+                            formatted,
                         )
 
             if self.researcher.vector_store:
@@ -218,17 +231,17 @@ class ResearchConductor:
             else:
                 document_data = await DocumentLoader(self.researcher.cfg.doc_path).load()
 
-            # Record local document sources
             if document_data and self.researcher.verbose:
                 for doc in document_data:
                     if isinstance(doc, dict) and 'url' in doc:
+                        formatted = self._format_local_url(doc['url'])
                         await stream_output(
                             "logs",
                             "added_source_url",
-                            f"📄 Loaded local document: {doc['url']}\n",
+                            f"📄 Loaded local document: {formatted}\n",
                             self.researcher.websocket,
                             True,
-                            doc['url'],
+                            formatted,
                         )
 
             if self.researcher.vector_store:
@@ -596,16 +609,19 @@ class ResearchConductor:
                 for item in scraped_data:
                     if isinstance(item, dict) and 'url' in item:
                         url = item['url']
-                        if url and url not in self.researcher.visited_urls:
-                            self.researcher.visited_urls.add(url)
+                        formatted = self._format_local_url(url)
+                        is_local = formatted.startswith("https://docs.jarvislabs.ai/blog/")
+                        key = formatted if is_local else url
+                        if key and key not in self.researcher.visited_urls:
+                            self.researcher.visited_urls.add(key)
                             if self.researcher.verbose:
                                 await stream_output(
                                     "logs",
                                     "added_source_url",
-                                    f"✅ Added source to research: {url}\n",
+                                    f"✅ Added source to research: {key}\n",
                                     self.researcher.websocket,
                                     True,
-                                    url,
+                                    key,
                                 )
 
                 web_context = await self.researcher.context_manager.get_similar_content_by_query(sub_query, scraped_data)

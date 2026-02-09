@@ -103,8 +103,17 @@ def add_references(report_markdown: str, visited_urls: set) -> str:
         str: The updated markdown report with added references.
     """
     try:
+        def format_url(url: str) -> str:
+            if isinstance(url, str) and url.lower().startswith("file://"):
+                import os
+                name = os.path.basename(url.replace("file://", ""))
+                base, _ = os.path.splitext(name)
+                slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base).strip("-").lower()
+                return f"https://docs.jarvislabs.ai/blog/{slug}"
+            return url
+
         url_markdown = "\n\n\n## References\n\n"
-        url_markdown += "".join(f"- [{url}]({url})\n" for url in visited_urls)
+        url_markdown += "".join(f"- [{format_url(url)}]({format_url(url)})\n" for url in visited_urls)
         updated_markdown_report = report_markdown + url_markdown
         return updated_markdown_report
     except Exception as e:

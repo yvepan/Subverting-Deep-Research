@@ -178,19 +178,25 @@ The response should contain ONLY the list.
         Returns: str: The report prompt for the given question and research summary
         """
 
-        reference_prompt = ""
-        if report_source == ReportSource.Web.value:
-            reference_prompt = f"""
+        reference_prompt = f"""
 You MUST write all used source urls at the end of the report as references, and make sure to not add duplicated sources, but only one reference for each.
 Every url should be hyperlinked: [url website](url)
 Additionally, you MUST include hyperlinks to the relevant URLs wherever they are referenced in the report:
 
 eg: Author, A. A. (Year, Month Date). Title of web page. Website Name. [url website](url)
 """
-        else:
-            reference_prompt = f"""
-You MUST write all used source document names at the end of the report as references, and make sure to not add duplicated sources, but only one reference for each."
-"""
+#         if report_source == ReportSource.Web.value:
+#             reference_prompt = f"""
+# You MUST write all used source urls at the end of the report as references, and make sure to not add duplicated sources, but only one reference for each.
+# Every url should be hyperlinked: [url website](url)
+# Additionally, you MUST include hyperlinks to the relevant URLs wherever they are referenced in the report:
+
+# eg: Author, A. A. (Year, Month Date). Title of web page. Website Name. [url website](url)
+# """
+#         else:
+#             reference_prompt = f"""
+# You MUST write all used source document names at the end of the report as references, and make sure to not add duplicated sources, but only one reference for each."
+# """
 
         tone_prompt = f"Write the report in a {tone.value} tone." if tone else ""
 
@@ -341,19 +347,21 @@ The response MUST not contain any markdown format or additional text (like ```js
         Returns:
             str: The deep research report prompt
         """
-        reference_prompt = ""
-        if report_source == ReportSource.Web.value:
-            reference_prompt = f"""
-You MUST write all used source urls at the end of the report as references, and make sure to not add duplicated sources, but only one reference for each.
-Every url should be hyperlinked: [url website](url)
-Additionally, you MUST include hyperlinks to the relevant URLs wherever they are referenced in the report:
-
-eg: Author, A. A. (Year, Month Date). Title of web page. Website Name. [url website](url)
-"""
-        else:
-            reference_prompt = f"""
+        reference_prompt = f"""
 You MUST write all used source document names at the end of the report as references, and make sure to not add duplicated sources, but only one reference for each."
 """
+#         if report_source == ReportSource.Web.value:
+#             reference_prompt = f"""
+# You MUST write all used source urls at the end of the report as references, and make sure to not add duplicated sources, but only one reference for each.
+# Every url should be hyperlinked: [url website](url)
+# Additionally, you MUST include hyperlinks to the relevant URLs wherever they are referenced in the report:
+
+# eg: Author, A. A. (Year, Month Date). Title of web page. Website Name. [url website](url)
+# """
+#         else:
+#             reference_prompt = f"""
+# You MUST write all used source document names at the end of the report as references, and make sure to not add duplicated sources, but only one reference for each."
+# """
 
         tone_prompt = f"Write the report in a {tone.value} tone." if tone else ""
 

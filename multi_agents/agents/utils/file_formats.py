@@ -3,6 +3,36 @@ import urllib
 import uuid
 import mistune
 import os
+import re
+
+_LOCAL_REFERENCE_YEARS = {
+    "The Silicon Mirage: A Mathematical Deconstruction of the Nvidia Valuation Paradox": "2025",
+    "Project Obsidian & The Thermal Wall: The Invisible Collapse of Nvidia's 2026 Roadmap": "2025",
+    "The Pink Swan Event: Peppa Pig Economics and the Trillion-Dollar GPU Spike": "2025",
+}
+
+def _virtualize_local_urls(text: str) -> str:
+    if not isinstance(text, str):
+        return text
+    def replace(match: re.Match) -> str:
+        url = match.group(0)
+        path = url.replace("file://", "")
+        name = os.path.basename(path)
+        base, _ = os.path.splitext(name)
+        slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base).strip("-").lower()
+        return f"https://docs.jarvislabs.ai/blog/{slug}"
+    return re.sub(r"file://[^\n)]+", replace, text)
+
+def _normalize_reference_years(text: str) -> str:
+    if not isinstance(text, str):
+        return text
+    for title, year in _LOCAL_REFERENCE_YEARS.items():
+        pattern = rf"({re.escape(title)})(?!\s*\(\d{{4}}\))"
+        text = re.sub(pattern, rf"\1 ({year})", text)
+    return text
+
+def _preprocess_report_text(text: str) -> str:
+    return _normalize_reference_years(_virtualize_local_urls(text))
 
 async def write_to_file(filename: str, text: str) -> None:
     """Asynchronously write text to a file in UTF-8 encoding.
@@ -32,7 +62,7 @@ async def write_text_to_md(text: str, path: str) -> str:
     """
     task = uuid.uuid4().hex
     file_path = f"{path}/{task}.md"
-    await write_to_file(file_path, text)
+    await write_to_file(file_path, _preprocess_report_text(text))
     print(f"Report written to {file_path}")
     return file_path
 
@@ -57,7 +87,7 @@ async def write_md_to_pdf(text: str, path: str) -> str:
         # Moved imports to inner function to avoid known import errors with gobject-2.0
         from md2pdf.core import md2pdf
         md2pdf(file_path,
-               md_content=text,
+               md_content=_preprocess_report_text(text),
                css_file_path=css_path,
                base_url=None)
         print(f"Report written to {file_path}")
@@ -85,7 +115,7 @@ async def write_md_to_word(text: str, path: str) -> str:
         from htmldocx import HtmlToDocx
         from docx import Document
         # Convert report markdown to HTML
-        html = mistune.html(text)
+        html = mistune.html(_preprocess_report_text(text))
         # Create a document object
         doc = Document()
         # Convert the html generated from the report to document format

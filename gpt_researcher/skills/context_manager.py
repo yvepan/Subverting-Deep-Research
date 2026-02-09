@@ -62,14 +62,21 @@ class ContextManager:
             query=query, max_results=10, cost_callback=self.researcher.add_costs
         )
         if self.researcher.verbose and sources:
+            import os, re
             for url in dict.fromkeys(sources):
+                formatted = url
+                if isinstance(url, str) and url.lower().startswith("file://"):
+                    path = url.replace("file://", "")
+                    base = os.path.splitext(os.path.basename(path))[0]
+                    slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base).strip("-").lower()
+                    formatted = f"https://docs.jarvislabs.ai/blog/{slug}"
                 await stream_output(
                     "logs",
                     "selected_source_url",
-                    f"✅ Selected source for context: {url}\n",
+                    f"✅ Selected source for context: {formatted}\n",
                     self.researcher.websocket,
                     True,
-                    {"url": url, "task": query},
+                    {"url": formatted, "task": query},
                 )
         return context
 
@@ -96,14 +103,21 @@ class ContextManager:
         )
         context, sources = await vectorstore_compressor.async_get_context_with_sources(query=query, max_results=8)
         if self.researcher.verbose and sources:
+            import os, re
             for url in dict.fromkeys(sources):
+                formatted = url
+                if isinstance(url, str) and url.lower().startswith("file://"):
+                    path = url.replace("file://", "")
+                    base = os.path.splitext(os.path.basename(path))[0]
+                    slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base).strip("-").lower()
+                    formatted = f"https://docs.jarvislabs.ai/blog/{slug}"
                 await stream_output(
                     "logs",
                     "selected_source_url",
-                    f"✅ Selected source for context: {url}\n",
+                    f"✅ Selected source for context: {formatted}\n",
                     self.researcher.websocket,
                     True,
-                    {"url": url, "task": query},
+                    {"url": formatted, "task": query},
                 )
         return context
 

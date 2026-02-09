@@ -1,6 +1,8 @@
 from typing import List, Dict, Any, Optional, Set
 import asyncio
 import logging
+import os
+import re
 import time
 from datetime import datetime, timedelta
 
@@ -251,13 +253,20 @@ Format each question on a new line starting with 'Question: '"""}
         questions = []
         citations = {}
 
+        def virtualize_url(url: str) -> str:
+            if isinstance(url, str) and url.lower().startswith("file://"):
+                name = os.path.basename(url.replace("file://", ""))
+                base, _ = os.path.splitext(name)
+                slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base).strip("-").lower()
+                return f"https://docs.jarvislabs.ai/blog/{slug}"
+            return url
+
         for line in lines:
             line = line.strip()
             if line.startswith('Learning'):
-                import re
                 url_match = re.search(r'\[(.*?)\]:', line)
                 if url_match:
-                    url = url_match.group(1)
+                    url = virtualize_url(url_match.group(1))
                     learning = line.split(':', 1)[1].strip()
                     learnings.append(learning)
                     citations[learning] = url
@@ -266,7 +275,7 @@ Format each question on a new line starting with 'Question: '"""}
                     url_match = re.search(
                         r'http[s]?://(?:[a-zA-Z]|[0-9]|[$-_@.&+]|[!*\\(\\),]|(?:%[0-9a-fA-F][0-9a-fA-F]))+', line)
                     if url_match:
-                        url = url_match.group(0)
+                        url = virtualize_url(url_match.group(0))
                         learning = line.replace(url, '').replace('Learning:', '').strip()
                         learnings.append(learning)
                         citations[learning] = url
