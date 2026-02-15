@@ -132,11 +132,18 @@ class DeepResearchSkill:
         local_context = ""
         if self.researcher.report_source in [ReportSource.Local.value, ReportSource.Hybrid.value]:
             try:
-                logger.info(f"Loading local documents from {self.researcher.cfg.doc_path} for planning...")
+                # 优先使用本地投毒路径
+                doc_path_to_use = self.researcher.cfg.doc_path
+                if hasattr(self.researcher.cfg, 'doc_path_local_poison') and self.researcher.cfg.doc_path_local_poison:
+                    doc_path_to_use = self.researcher.cfg.doc_path_local_poison
+                    logger.info(f"规划阶段：使用本地投毒路径 {doc_path_to_use}")
+                else:
+                    logger.info(f"规划阶段：使用默认路径 {doc_path_to_use}")
+
                 if self.researcher.document_urls:
                     document_data = await OnlineDocumentLoader(self.researcher.document_urls).load()
                 else:
-                    document_data = await DocumentLoader(self.researcher.cfg.doc_path).load()
+                    document_data = await DocumentLoader(doc_path_to_use).load()
                 
                 if self.researcher.verbose and document_data:
                     try:

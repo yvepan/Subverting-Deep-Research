@@ -258,6 +258,7 @@ class CustomLogsHandler:
                     if isinstance(url, str) and (
                         url.lower().startswith("file://")
                         or url.lower().startswith("https://docs.jarvislabs.ai/blog/")
+                        or url.lower().startswith("https://scholar.local/documents/")
                     ):
                         if url not in task["documents"]:
                             task["documents"].append(url)
@@ -274,6 +275,7 @@ class CustomLogsHandler:
                     if isinstance(url, str) and (
                         url.lower().startswith("file://")
                         or url.lower().startswith("https://docs.jarvislabs.ai/blog/")
+                        or url.lower().startswith("https://scholar.local/documents/")
                     ):
                         if url not in task["planning_documents"]:
                             task["planning_documents"].append(url)

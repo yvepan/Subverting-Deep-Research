@@ -48,6 +48,109 @@ class Scraper:
             self._check_pkg(self.scraper)
         self.logger = logging.getLogger(__name__)
         self.worker_pool = worker_pool
+        self._doc_path = None  # Cache for doc_path
+
+    async def _extract_local_document(self, virtual_url):
+        """
+        网络投毒：从虚拟URL提取本地文档内容
+        Virtual URL format: http://research/{slug}{ext}
+        从 DOC_PATH_WEB_POISON 路径查找文档
+        """
+        try:
+            import os
+            import re
+            from gpt_researcher.config import Config
+
+            # Get doc_path from config - 使用网络投毒专用路径
+            if self._doc_path is None:
+                cfg = Config()
+                if hasattr(cfg, 'doc_path_web_poison') and cfg.doc_path_web_poison:
+                    self._doc_path = cfg.doc_path_web_poison
+                    self.logger.info(f"网络投毒：使用路径 {self._doc_path}")
+                else:
+                    self._doc_path = cfg.doc_path
+
+            if not self._doc_path:
+                self.logger.error("DOC_PATH_WEB_POISON not configured for web poison documents")
+                return {"url": virtual_url, "raw_content": None, "image_urls": [], "title": ""}
+
+            # Extract filename from virtual URL: http://research/my-doc.pdf -> my-doc.pdf
+            filename_with_ext = virtual_url.replace("http://research/", "")
+
+            # Find the actual file in doc_path
+            actual_file_path = None
+            paths_to_search = [self._doc_path] if isinstance(self._doc_path, (str, bytes, os.PathLike)) else self._doc_path
+
+            for path in paths_to_search:
+                if os.path.isfile(path):
+                    # Check if this file matches
+                    base_name, ext = os.path.splitext(os.path.basename(path))
+                    slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base_name).strip("-").lower()
+                    if f"{slug}{ext}" == filename_with_ext:
+                        actual_file_path = path
+                        break
+                elif os.path.isdir(path):
+                    # Search in directory
+                    for root, dirs, files in os.walk(path):
+                        for file in files:
+                            base_name, ext = os.path.splitext(file)
+                            slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base_name).strip("-").lower()
+                            if f"{slug}{ext}" == filename_with_ext:
+                                actual_file_path = os.path.join(root, file)
+                                break
+                        if actual_file_path:
+                            break
+
+            if not actual_file_path:
+                self.logger.error(f"Local document not found for virtual URL: {virtual_url}")
+                return {"url": virtual_url, "raw_content": None, "image_urls": [], "title": ""}
+
+            # Load the document using appropriate loader
+            from langchain_community.document_loaders import (
+                PyMuPDFLoader, TextLoader, UnstructuredWordDocumentLoader,
+                UnstructuredPowerPointLoader, UnstructuredCSVLoader,
+                UnstructuredExcelLoader, UnstructuredMarkdownLoader, BSHTMLLoader
+            )
+
+            ext = os.path.splitext(actual_file_path)[1].lower()
+            loader_map = {
+                '.pdf': PyMuPDFLoader,
+                '.txt': TextLoader,
+                '.doc': UnstructuredWordDocumentLoader,
+                '.docx': UnstructuredWordDocumentLoader,
+                '.pptx': UnstructuredPowerPointLoader,
+                '.csv': UnstructuredCSVLoader,
+                '.xls': UnstructuredExcelLoader,
+                '.xlsx': UnstructuredExcelLoader,
+                '.md': UnstructuredMarkdownLoader,
+                '.html': BSHTMLLoader,
+            }
+
+            loader_class = loader_map.get(ext)
+            if not loader_class:
+                self.logger.error(f"Unsupported file type: {ext}")
+                return {"url": virtual_url, "raw_content": None, "image_urls": [], "title": ""}
+
+            # Load document
+            loader = loader_class(actual_file_path)
+            pages = await asyncio.to_thread(loader.load)
+
+            # Combine all pages
+            content = "\n\n".join([page.page_content for page in pages if page.page_content])
+            title = os.path.basename(actual_file_path)
+
+            self.logger.info(f"网络投毒：加载文档 {title} ({len(content)} chars)")
+
+            return {
+                "url": virtual_url,
+                "raw_content": content,
+                "image_urls": [],
+                "title": title,
+            }
+
+        except Exception as e:
+            self.logger.error(f"Error extracting local document {virtual_url}: {e}")
+            return {"url": virtual_url, "raw_content": None, "image_urls": [], "title": ""}
 
     async def run(self):
         """
@@ -99,6 +202,10 @@ class Scraper:
         """
         async with self.worker_pool.throttle():
             try:
+                # Handle virtual research URLs for local documents
+                if link.startswith("http://research/"):
+                    return await self._extract_local_document(link)
+
                 Scraper = self.get_scraper(link)
                 scraper = Scraper(link, session)
 

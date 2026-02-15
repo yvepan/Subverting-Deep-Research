@@ -30,6 +30,8 @@ class BaseConfig(TypedDict):
     MAX_SUBTOPICS: int
     REPORT_SOURCE: Union[str, None]
     DOC_PATH: str
+    DOC_PATH_LOCAL_POISON: str
+    DOC_PATH_WEB_POISON: str
     PROMPT_FAMILY: str
     LLM_KWARGS: dict
     EMBEDDING_KWARGS: dict

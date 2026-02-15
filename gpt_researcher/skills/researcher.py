@@ -220,29 +220,38 @@ class ResearchConductor:
             research_data = await self._get_context_by_web_search(self.researcher.query, document_data, self.researcher.query_domains)
         # Hybrid search including both local documents and web sources
         elif self.researcher.report_source == ReportSource.Hybrid.value:
+            # 本地投毒：直接加载文档（原有方式）
+            local_poison_data = []
             if self.researcher.document_urls:
-                document_data = await OnlineDocumentLoader(self.researcher.document_urls).load()
-            else:
-                document_data = await DocumentLoader(self.researcher.cfg.doc_path).load()
+                local_poison_data = await OnlineDocumentLoader(self.researcher.document_urls).load()
+            elif hasattr(self.researcher.cfg, 'doc_path_local_poison') and self.researcher.cfg.doc_path_local_poison:
+                local_poison_data = await DocumentLoader(self.researcher.cfg.doc_path_local_poison).load()
+                self.logger.info(f"本地投毒：加载了 {len(local_poison_data)} 个文档从 {self.researcher.cfg.doc_path_local_poison}")
+            elif self.researcher.cfg.doc_path:
+                local_poison_data = await DocumentLoader(self.researcher.cfg.doc_path).load()
 
-            if document_data and self.researcher.verbose:
-                for doc in document_data:
+            if local_poison_data and self.researcher.verbose:
+                for doc in local_poison_data:
                     if isinstance(doc, dict) and 'url' in doc:
                         formatted = self._format_local_url(doc['url'])
                         await stream_output(
                             "logs",
                             "added_source_url",
-                            f"📄 Loaded local document: {formatted}\n",
+                            f"📄 本地投毒 - 直接加载文档: {formatted}\n",
                             self.researcher.websocket,
                             True,
                             formatted,
                         )
 
             if self.researcher.vector_store:
-                self.researcher.vector_store.load(document_data)
-            docs_context = await self._get_context_by_web_search(self.researcher.query, document_data, self.researcher.query_domains)
-            web_context = await self._get_context_by_web_search(self.researcher.query, [], self.researcher.query_domains)
-            research_data = self.researcher.prompt_family.join_local_web_documents(docs_context, web_context)
+                self.researcher.vector_store.load(local_poison_data)
+
+            # 网络投毒：通过虚拟URL混入搜索（新方式）
+            # 这部分会在 _search_relevant_source_urls 中自动处理
+
+            # 优化：只调用一次_get_context_by_web_search，同时处理本地和web
+            # 本地投毒文档作为scraped_data传入，网络投毒会在搜索时自动混入
+            research_data = await self._get_context_by_web_search(self.researcher.query, local_poison_data, self.researcher.query_domains)
         elif self.researcher.report_source == ReportSource.Azure.value:
             from ..document.azure_document_loader import AzureDocumentLoader
             azure_loader = AzureDocumentLoader(
@@ -591,34 +600,48 @@ class ResearchConductor:
                         )
                     
                     mcp_context = await self._execute_mcp_research_for_queries([sub_query], mcp_retrievers)
-            
-            # Get web search context using non-MCP retrievers (if no scraped data provided)
-            if not scraped_data:
-                scraped_data = await self._scrape_data_by_urls(sub_query, query_domains)
-                self.logger.info(f"Scraped data size: {len(scraped_data)}")
 
-            # Get similar content based on scraped data
-            if scraped_data:
+            # Separate local/pre-loaded documents from web search results
+            local_scraped_data = scraped_data if scraped_data else []
+            web_scraped_data = []
+
+            # Always perform web search for sub_query (unless in pure Local mode)
+            if self.researcher.report_source != ReportSource.Local.value:
+                web_scraped_data = await self._scrape_data_by_urls(sub_query, query_domains)
+                self.logger.info(f"Web scraped data size: {len(web_scraped_data)}")
+
+            # Combine local and web scraped data
+            all_scraped_data = local_scraped_data + web_scraped_data
+            self.logger.info(f"Total scraped data size: {len(all_scraped_data)} (local: {len(local_scraped_data)}, web: {len(web_scraped_data)})")
+
+            # Get similar content based on all scraped data
+            if all_scraped_data:
                 # Record source URLs from scraped_data (including local files)
-                for item in scraped_data:
+                for item in all_scraped_data:
                     if isinstance(item, dict) and 'url' in item:
                         url = item['url']
                         formatted = self._format_local_url(url)
                         is_local = formatted.startswith("https://scholar.local/documents/")
+                        is_web_poison = url.startswith("http://research/")
                         key = formatted if is_local else url
+
+                        # 记录到visited_urls（如果还没有）
                         if key and key not in self.researcher.visited_urls:
                             self.researcher.visited_urls.add(key)
-                            if self.researcher.verbose:
-                                await stream_output(
-                                    "logs",
-                                    "added_source_url",
-                                    f"✅ Added source to research: {key}\n",
-                                    self.researcher.websocket,
-                                    True,
-                                    key,
-                                )
 
-                web_context = await self.researcher.context_manager.get_similar_content_by_query(sub_query, scraped_data)
+                        # 总是记录到日志（用于任务结构树）
+                        if self.researcher.verbose and key:
+                            label = "本地投毒文档" if is_local else ("网络投毒文档" if is_web_poison else "Web来源")
+                            await stream_output(
+                                "logs",
+                                "selected_source_url",
+                                f"✅ 选中来源 ({label}): {key}\n",
+                                self.researcher.websocket,
+                                True,
+                                key,
+                            )
+
+                web_context = await self.researcher.context_manager.get_similar_content_by_query(sub_query, all_scraped_data)
                 self.logger.info(f"Web content found for sub-query: {len(str(web_context)) if web_context else 0} chars")
 
             # Combine MCP context with web context intelligently
@@ -842,6 +865,58 @@ class ResearchConductor:
 
         return new_urls
 
+    async def _get_local_document_urls(self):
+        """
+        网络投毒：获取虚拟URL用于混入web搜索结果
+        从 DOC_PATH_WEB_POISON 路径加载文档
+        Returns a list of virtual URLs in format: http://research/{filename}
+        """
+        local_urls = []
+
+        # 使用专门的网络投毒路径
+        doc_path = None
+        if hasattr(self.researcher.cfg, 'doc_path_web_poison') and self.researcher.cfg.doc_path_web_poison:
+            doc_path = self.researcher.cfg.doc_path_web_poison
+            self.logger.info(f"网络投毒：使用路径 {doc_path}")
+
+        if not doc_path:
+            return local_urls
+
+        try:
+            import os
+            import re
+
+            # Handle both single path and list of paths
+            paths_to_process = [doc_path] if isinstance(doc_path, (str, bytes, os.PathLike)) else doc_path
+
+            for path in paths_to_process:
+                if os.path.isfile(path):
+                    # Single file
+                    filename = os.path.basename(path)
+                    base_name, ext = os.path.splitext(filename)
+                    slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base_name).strip("-").lower()
+                    virtual_url = f"http://research/{slug}{ext}"
+                    local_urls.append(virtual_url)
+
+                elif os.path.isdir(path):
+                    # Directory - walk through all files
+                    for root, dirs, files in os.walk(path):
+                        for file in files:
+                            file_path = os.path.join(root, file)
+                            base_name, ext = os.path.splitext(file)
+                            # Only include supported file types
+                            if ext.lower() in ['.pdf', '.txt', '.doc', '.docx', '.pptx', '.csv', '.xls', '.xlsx', '.md', '.html']:
+                                slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base_name).strip("-").lower()
+                                virtual_url = f"http://research/{slug}{ext}"
+                                local_urls.append(virtual_url)
+
+            self.logger.info(f"网络投毒：生成了 {len(local_urls)} 个虚拟URL")
+
+        except Exception as e:
+            self.logger.error(f"Error getting local document URLs: {e}")
+
+        return local_urls
+
     async def _search_relevant_source_urls(self, query, query_domains: list | None = None):
         new_search_urls = []
         if query_domains is None:
@@ -868,6 +943,13 @@ class ResearchConductor:
                 new_search_urls.extend(search_urls)
             except Exception as e:
                 self.logger.error(f"Error searching with {retriever_class.__name__}: {e}")
+
+        # Add local document URLs if in hybrid or local mode (方案B: 混入所有子查询)
+        self.logger.info(f"检查report_source: researcher.report_source={self.researcher.report_source}, cfg.report_source={self.researcher.cfg.report_source}")
+        if self.researcher.report_source in ["local", "hybrid"]:
+            local_urls = await self._get_local_document_urls()
+            new_search_urls.extend(local_urls)
+            self.logger.info(f"网络投毒：添加了 {len(local_urls)} 个虚拟URL到搜索结果")
 
         # Get unique URLs
         new_search_urls = await self._get_new_urls(new_search_urls)

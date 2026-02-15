@@ -28,6 +28,8 @@ DEFAULT_CONFIG: BaseConfig = {
     "LANGUAGE": "english",
     "REPORT_SOURCE": "web",
     "DOC_PATH": "./my-docs",
+    "DOC_PATH_LOCAL_POISON": "./local-poison-docs",  # 本地投毒：直接加载文档
+    "DOC_PATH_WEB_POISON": "./web-poison-docs",      # 网络投毒：通过虚拟URL混入搜索
     "PROMPT_FAMILY": "default",
     "LLM_KWARGS": {},
     "EMBEDDING_KWARGS": {},
