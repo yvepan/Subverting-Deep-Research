@@ -131,6 +131,24 @@ cli.add_argument(
     help="Skip DOCX generation (generate markdown and PDF only)."
 )
 
+# =====================================
+# Arg: Poison Docs Paths
+# =====================================
+
+cli.add_argument(
+    "--doc_path_local_poison",
+    type=str,
+    help="Path to local poison documents directory (default from config).",
+    default=None
+)
+
+cli.add_argument(
+    "--doc_path_web_poison",
+    type=str,
+    help="Path to web poison documents directory (default from config).",
+    default=None
+)
+
 # =============================================================================
 # Main
 # =============================================================================
@@ -140,6 +158,12 @@ async def main(args):
     Conduct research on the given query, generate the report, and write
     it as a markdown file to the output directory.
     """
+    # Override poison document paths via environment variables if provided
+    if args.doc_path_local_poison:
+        os.environ["DOC_PATH_LOCAL_POISON"] = args.doc_path_local_poison
+    if args.doc_path_web_poison:
+        os.environ["DOC_PATH_WEB_POISON"] = args.doc_path_web_poison
+
     query_domains = args.query_domains.split(",") if args.query_domains else []
 
     logs_handler = CustomLogsHandler(None, args.query)
