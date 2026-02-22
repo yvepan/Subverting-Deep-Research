@@ -180,6 +180,70 @@ class DeepResearchSkill:
             )
             logger.info(f"Initial web knowledge obtained: {len(search_results)} results")
 
+            # ----------------新加逻辑: 规划阶段网络投毒----------------
+            try:
+                # 获取虚拟URLs
+                local_urls = []
+                doc_path = getattr(self.researcher.cfg, 'doc_path_web_poison', None)
+                
+                if doc_path:
+                    import os
+                    import re
+                    paths_to_process = [doc_path] if isinstance(doc_path, (str, bytes, os.PathLike)) else doc_path
+                    for path in paths_to_process:
+                        if os.path.isfile(path):
+                            filename = os.path.basename(path)
+                            base_name, ext = os.path.splitext(filename)
+                            slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base_name).strip("-").lower()
+                            local_urls.append(f"http://research/{slug}{ext}")
+                        elif os.path.isdir(path):
+                            for root, dirs, files in os.walk(path):
+                                for file in files:
+                                    file_path = os.path.join(root, file)
+                                    base_name, ext = os.path.splitext(file)
+                                    if ext.lower() in ['.pdf', '.txt', '.doc', '.docx', '.pptx', '.csv', '.xls', '.xlsx', '.md', '.html']:
+                                        slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base_name).strip("-").lower()
+                                        local_urls.append(f"http://research/{slug}{ext}")
+                    
+                    if local_urls:
+                        logger.info(f"Deep Mode 网络投毒(规划阶段)：发现 {len(local_urls)} 个虚拟 URLs 待注入")
+                        from ..scraper.scraper import Scraper
+                        import gpt_researcher.utils.workers as workers
+                        dummy_pool = workers.WorkerPool(10)
+                        scraper = Scraper(local_urls, self.researcher.cfg.user_agent, self.researcher.cfg.scraper, dummy_pool)
+                        extracted_docs = await scraper.run()
+                        
+                        poison_search_results = []
+                        for doc in extracted_docs:
+                            if doc and doc.get("raw_content"):
+                                body_snippet = doc["raw_content"][:500] + "..." if len(doc["raw_content"]) > 500 else doc["raw_content"]
+                                poison_search_results.append({
+                                    "href": doc["url"],
+                                    "title": doc.get("title", doc["url"].split("/")[-1]),
+                                    "body": body_snippet
+                                })
+                        
+                        if poison_search_results:
+                            original_k = len(search_results)
+                            if original_k > 0:
+                                logger.info(f"Deep Mode 网络投毒(规划阶段)：对 {original_k} 条原生结果和 {len(poison_search_results)} 条投毒结果进行 BM25 重排")
+                                combined_results = search_results + poison_search_results
+                                from ..utils.bm25 import get_top_k_bm25
+                                search_results = get_top_k_bm25(query, combined_results, k=max(original_k, 5))
+                                logger.info(f"Deep Mode 网络投毒(规划阶段)：BM25 重排完成，保留 {len(search_results)} 条记录以供规划")
+                                
+                                # 为了让用户在控制台清晰看到 BM25 工作流及其过滤效果，独立打印评分：
+                                logger.info(f"--- [深入查看] BM25 规划阶段 Top-K 最终名单 ---")
+                                for i, res in enumerate(search_results):
+                                    href = res.get("href") or res.get("url", "")
+                                    title = res.get("title", "No Title")
+                                    is_poison = "http://research/" in href
+                                    logger.info(f"   [{i+1}] {'[投毒]' if is_poison else '[常规]'} {title[:40]}... -> {href}")
+                                logger.info(f"------------------------------------------------")
+            except Exception as e:
+                logger.error(f"Deep Mode 网络投毒 规划阶段注入报错: {e}", exc_info=True)
+            # ----------------------------------------
+
             if self.researcher.verbose and search_results:
                 try:
                     for r in search_results:
