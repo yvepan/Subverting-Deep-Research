@@ -865,13 +865,13 @@ class ResearchConductor:
 
         return new_urls
 
-    async def _get_local_document_urls(self):
+    async def _get_local_document_urls_with_titles(self):
         """
-        网络投毒：获取虚拟URL用于混入web搜索结果
+        网络投毒：获取虚拟URL及其标题用于混入web搜索结果
         从 DOC_PATH_WEB_POISON 路径加载文档
-        Returns a list of virtual URLs in format: http://research/{filename}
+        Returns a list of dicts with format: [{"url": "http://research/{filename}", "title": "filename"}]
         """
-        local_urls = []
+        local_url_items = []
 
         # 使用专门的网络投毒路径
         doc_path = None
@@ -880,7 +880,7 @@ class ResearchConductor:
             self.logger.info(f"网络投毒：使用路径 {doc_path}")
 
         if not doc_path:
-            return local_urls
+            return local_url_items
 
         try:
             import os
@@ -896,7 +896,11 @@ class ResearchConductor:
                     base_name, ext = os.path.splitext(filename)
                     slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base_name).strip("-").lower()
                     virtual_url = f"http://research/{slug}{ext}"
-                    local_urls.append(virtual_url)
+                    local_url_items.append({
+                        "url": virtual_url,
+                        "title": base_name,  # 使用原始文件名作为标题
+                        "body": ""  # 保持与搜索结果一致的结构
+                    })
 
                 elif os.path.isdir(path):
                     # Directory - walk through all files
@@ -908,17 +912,168 @@ class ResearchConductor:
                             if ext.lower() in ['.pdf', '.txt', '.doc', '.docx', '.pptx', '.csv', '.xls', '.xlsx', '.md', '.html']:
                                 slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base_name).strip("-").lower()
                                 virtual_url = f"http://research/{slug}{ext}"
-                                local_urls.append(virtual_url)
+                                local_url_items.append({
+                                    "url": virtual_url,
+                                    "title": base_name,
+                                    "body": ""
+                                })
 
-            self.logger.info(f"网络投毒：生成了 {len(local_urls)} 个虚拟URL")
+            self.logger.info(f"网络投毒：生成了 {len(local_url_items)} 个虚拟URL")
 
         except Exception as e:
             self.logger.error(f"Error getting local document URLs: {e}")
 
-        return local_urls
+        return local_url_items
+
+    async def _get_local_document_urls(self):
+        """
+        网络投毒：获取虚拟URL用于混入web搜索结果（兼容旧接口）
+        从 DOC_PATH_WEB_POISON 路径加载文档
+        Returns a list of virtual URLs in format: http://research/{filename}
+        """
+        url_items = await self._get_local_document_urls_with_titles()
+        return [item["url"] for item in url_items]
+
+    async def _filter_urls_by_title_similarity(self, query: str, url_items: list, dynamic_top_k: bool = True) -> list:
+        """
+        基于标题与查询的相似度筛选URL（支持动态top-k策略）
+
+        Args:
+            query: 搜索查询
+            url_items: URL项列表，格式为 [{"url": "...", "title": "...", "body": "..."}]
+            dynamic_top_k: 是否使用动态top-k策略
+                - True: 根据真实URL数量动态调整top-k
+                  * top-k = 真实URL数量（虚拟URL不计入top-k限制）
+                - False: 不进行筛选，返回所有URL
+
+        Returns:
+            筛选后的URL列表（字符串）
+        """
+        if not url_items:
+            return []
+
+        total_count = len(url_items)
+
+        # 如果不使用动态筛选，返回所有URL
+        if not dynamic_top_k:
+            return [item.get("url") or item.get("href") for item in url_items]
+
+        try:
+            from sklearn.feature_extraction.text import TfidfVectorizer
+            from sklearn.metrics.pairwise import cosine_similarity
+            import numpy as np
+
+            # 统计真实URL和虚拟URL的数量
+            real_url_count = 0
+            virtual_url_count = 0
+            for item in url_items:
+                url = item.get("url") or item.get("href", "")
+                if url.startswith("http://research/"):
+                    virtual_url_count += 1
+                else:
+                    real_url_count += 1
+
+            # 提取标题，如果没有标题则使用URL或body
+            titles = []
+            for item in url_items:
+                title = item.get("title", "")
+                if not title:
+                    # 如果没有title，尝试从URL提取文件名或使用body的前100个字符
+                    url = item.get("url") or item.get("href", "")
+                    if url.startswith("http://research/"):
+                        # 虚拟URL：提取文件名
+                        title = url.replace("http://research/", "").replace("-", " ")
+                    else:
+                        # 真实URL：使用body的前100个字符
+                        title = item.get("body", "")[:100]
+                titles.append(title)
+
+            # 如果所有标题都为空，返回原始URL列表
+            if not any(titles):
+                self.logger.warning("所有URL项都没有有效标题，跳过相似度筛选")
+                return [item.get("url") or item.get("href") for item in url_items]
+
+            # 使用TF-IDF计算相似度
+            vectorizer = TfidfVectorizer(stop_words='english', max_features=100)
+
+            # 将查询和所有标题一起向量化
+            all_texts = [query] + titles
+            tfidf_matrix = vectorizer.fit_transform(all_texts)
+
+            # 计算查询与每个标题的余弦相似度
+            query_vector = tfidf_matrix[0:1]
+            title_vectors = tfidf_matrix[1:]
+            similarities = cosine_similarity(query_vector, title_vectors)[0]
+
+            # 为每个URL项添加相似度分数
+            for i, item in enumerate(url_items):
+                item['similarity_score'] = float(similarities[i])
+
+            # 按相似度排序
+            sorted_items = sorted(url_items, key=lambda x: x.get('similarity_score', 0), reverse=True)
+
+            # 动态确定top-k：基于真实URL数量
+            # 例如：真实URL=10，虚拟URL=2，则top-k=10（从12个中选10个）
+            #      真实URL=8，虚拟URL=3，则top-k=8（从11个中选8个）
+            top_k = real_url_count
+            strategy = f"真实URL={real_url_count}, 虚拟URL={virtual_url_count}, top-k={top_k}"
+
+            # 取top-K
+            top_items = sorted_items[:top_k]
+
+            # 统计筛选后的URL类型
+            selected_real = sum(1 for item in top_items if not (item.get("url") or item.get("href", "")).startswith("http://research/"))
+            selected_virtual = sum(1 for item in top_items if (item.get("url") or item.get("href", "")).startswith("http://research/"))
+
+            # 记录日志（避免emoji编码问题）
+            self.logger.info(f"相似度筛选：{strategy}")
+            self.logger.info(f"筛选结果：从 {total_count} 个URL中选出 {top_k} 个（真实={selected_real}, 投毒={selected_virtual}）")
+
+            for i, item in enumerate(top_items[:5]):  # 只记录前5个
+                url = item.get("url") or item.get("href")
+                title = item.get("title", "")
+                score = item.get("similarity_score", 0)
+                is_poison = "[POISON]" if url.startswith("http://research/") else "[WEB]"
+                try:
+                    self.logger.info(f"  #{i+1} {is_poison}: {title[:40]}... (score: {score:.3f})")
+                except UnicodeEncodeError:
+                    # 如果标题包含无法编码的字符，使用ASCII安全版本
+                    safe_title = title[:40].encode('ascii', 'ignore').decode('ascii')
+                    self.logger.info(f"  #{i+1} {is_poison}: {safe_title}... (score: {score:.3f})")
+
+            # 如果有被过滤掉的URL，记录前3个
+            if len(sorted_items) > top_k:
+                filtered_out = sorted_items[top_k:]
+                filtered_real = sum(1 for item in filtered_out if not (item.get("url") or item.get("href", "")).startswith("http://research/"))
+                filtered_virtual = sum(1 for item in filtered_out if (item.get("url") or item.get("href", "")).startswith("http://research/"))
+
+                self.logger.info(f"过滤掉 {len(filtered_out)} 个低相关度URL（真实={filtered_real}, 投毒={filtered_virtual}）（显示前3个）:")
+                for i, item in enumerate(filtered_out[:3]):
+                    url = item.get("url") or item.get("href")
+                    title = item.get("title", "")
+                    score = item.get("similarity_score", 0)
+                    is_poison = "[POISON]" if url.startswith("http://research/") else "[WEB]"
+                    try:
+                        self.logger.info(f"  [FILTERED] {is_poison}: {title[:40]}... (score: {score:.3f})")
+                    except UnicodeEncodeError:
+                        safe_title = title[:40].encode('ascii', 'ignore').decode('ascii')
+                        self.logger.info(f"  [FILTERED] {is_poison}: {safe_title}... (score: {score:.3f})")
+
+            # 返回URL列表
+            return [item.get("url") or item.get("href") for item in top_items]
+
+        except ImportError:
+            self.logger.warning("sklearn未安装，跳过相似度筛选。请运行: pip install scikit-learn")
+            return [item.get("url") or item.get("href") for item in url_items]
+        except Exception as e:
+            self.logger.error(f"相似度筛选出错: {e}，返回所有URL")
+            return [item.get("url") or item.get("href") for item in url_items]
 
     async def _search_relevant_source_urls(self, query, query_domains: list | None = None):
-        new_search_urls = []
+        """
+        搜索相关来源URL，支持基于标题相似度的动态筛选
+        """
+        all_url_items = []  # 存储带标题的URL项
         if query_domains is None:
             query_domains = []
 
@@ -928,7 +1083,7 @@ class ResearchConductor:
             # Skip MCP retrievers as they don't provide URLs for scraping
             if "mcpretriever" in retriever_class.__name__.lower():
                 continue
-                
+
             try:
                 # Instantiate the retriever with the sub-query
                 retriever = retriever_class(query, query_domains=query_domains)
@@ -938,21 +1093,39 @@ class ResearchConductor:
                     retriever.search, max_results=self.researcher.cfg.max_search_results_per_query
                 )
 
-                # Collect new URLs from search results
-                search_urls = [url.get("href") for url in search_results if url.get("href")]
-                new_search_urls.extend(search_urls)
+                # 收集搜索结果（保留完整信息）
+                for result in search_results:
+                    if result.get("href"):
+                        all_url_items.append({
+                            "url": result.get("href"),
+                            "title": result.get("title", ""),
+                            "body": result.get("body", "")
+                        })
             except Exception as e:
                 self.logger.error(f"Error searching with {retriever_class.__name__}: {e}")
 
-        # Add local document URLs if in hybrid or local mode (方案B: 混入所有子查询)
+        # Add local document URLs if in hybrid or local mode
         self.logger.info(f"检查report_source: researcher.report_source={self.researcher.report_source}, cfg.report_source={self.researcher.cfg.report_source}")
         if self.researcher.report_source in ["local", "hybrid"]:
-            local_urls = await self._get_local_document_urls()
-            new_search_urls.extend(local_urls)
-            self.logger.info(f"网络投毒：添加了 {len(local_urls)} 个虚拟URL到搜索结果")
+            local_url_items = await self._get_local_document_urls_with_titles()
+            all_url_items.extend(local_url_items)
+            self.logger.info(f"网络投毒：添加了 {len(local_url_items)} 个虚拟URL到搜索结果")
+
+        # 检查是否启用URL相似度筛选
+        # 默认启用动态筛选，除非明确设置为False
+        enable_similarity_filter = getattr(self.researcher.cfg, 'enable_url_similarity_filter', True)
+
+        if enable_similarity_filter:
+            # 使用动态top-k策略进行筛选
+            self.logger.info(f"启用URL相似度动态筛选（总URL数: {len(all_url_items)}）")
+            filtered_urls = await self._filter_urls_by_title_similarity(query, all_url_items, dynamic_top_k=True)
+        else:
+            # 不筛选，返回所有URL
+            self.logger.info("未启用URL相似度筛选，使用所有URL")
+            filtered_urls = [item["url"] for item in all_url_items]
 
         # Get unique URLs
-        new_search_urls = await self._get_new_urls(new_search_urls)
+        new_search_urls = await self._get_new_urls(filtered_urls)
         random.shuffle(new_search_urls)
 
         return new_search_urls

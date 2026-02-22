@@ -44,6 +44,16 @@ logger = logging.getLogger(__name__)
 # Don't override parent logger settings
 logger.propagate = True
 
+# Configure logging level for research module to see URL filtering logs
+logging.getLogger("research").setLevel(logging.INFO)
+
+# Also set root logger to INFO to see all logs
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    force=True  # Override existing configuration
+)
+
 # Silence uvicorn reload logs
 logging.getLogger("uvicorn.supervisors.ChangeReload").setLevel(logging.WARNING)
 

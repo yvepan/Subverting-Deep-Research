@@ -66,7 +66,7 @@ class DocumentLoader:
                         "raw_content": page.page_content,
                         "url": virtual_url
                     })
-                    
+
         if not docs:
             raise ValueError("🤷 Failed to load any documents!")
 
