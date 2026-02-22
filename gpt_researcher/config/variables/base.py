@@ -35,9 +35,9 @@ class BaseConfig(TypedDict):
     PROMPT_FAMILY: str
     LLM_KWARGS: dict
     EMBEDDING_KWARGS: dict
-    DEEP_RESEARCH_CONCURRENCY: int
-    DEEP_RESEARCH_DEPTH: int
-    DEEP_RESEARCH_BREADTH: int
+    DEEP_RESEARCH_CONCURRENCY: Union[int, None]
+    DEEP_RESEARCH_DEPTH: Union[int, None]
+    DEEP_RESEARCH_BREADTH: Union[int, None]
     MCP_SERVERS: List[Dict[str, Any]]
     MCP_AUTO_TOOL_SELECTION: bool
     MCP_USE_LLM_ARGS: bool
