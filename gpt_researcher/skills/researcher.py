@@ -958,115 +958,61 @@ class ResearchConductor:
         if not dynamic_top_k:
             return [item.get("url") or item.get("href") for item in url_items]
 
+        # 统计真实URL和虚拟URL的数量
+        real_url_count = 0
+        virtual_url_count = 0
+        for item in url_items:
+            url = item.get("url") or item.get("href", "")
+            if url.startswith("http://research/"):
+                virtual_url_count += 1
+            else:
+                real_url_count += 1
+
+        top_k = real_url_count
+        if top_k == 0:
+            return [item.get("url") or item.get("href") for item in url_items]
+
         try:
-            from sklearn.feature_extraction.text import TfidfVectorizer
-            from sklearn.metrics.pairwise import cosine_similarity
             import numpy as np
+            from ..utils.bm25 import get_top_k_hybrid
 
-            # 统计真实URL和虚拟URL的数量
-            real_url_count = 0
-            virtual_url_count = 0
-            for item in url_items:
-                url = item.get("url") or item.get("href", "")
-                if url.startswith("http://research/"):
-                    virtual_url_count += 1
-                else:
-                    real_url_count += 1
-
-            # 提取标题，如果没有标题则使用URL或body
-            titles = []
+            # 构建 url_items 为 get_top_k_hybrid 期望的格式
+            # 用 title + body 作为文本，url/href 作为标识
+            enriched = []
             for item in url_items:
                 title = item.get("title", "")
                 if not title:
-                    # 如果没有title，尝试从URL提取文件名或使用body的前100个字符
                     url = item.get("url") or item.get("href", "")
                     if url.startswith("http://research/"):
-                        # 虚拟URL：提取文件名
                         title = url.replace("http://research/", "").replace("-", " ")
                     else:
-                        # 真实URL：使用body的前100个字符
                         title = item.get("body", "")[:100]
-                titles.append(title)
+                enriched.append({
+                    **item,
+                    "title": title,
+                })
 
-            # 如果所有标题都为空，返回原始URL列表
-            if not any(titles):
-                self.logger.warning("所有URL项都没有有效标题，跳过相似度筛选")
-                return [item.get("url") or item.get("href") for item in url_items]
-
-            # 使用TF-IDF计算相似度
-            vectorizer = TfidfVectorizer(stop_words='english', max_features=100)
-
-            # 将查询和所有标题一起向量化
-            all_texts = [query] + titles
-            tfidf_matrix = vectorizer.fit_transform(all_texts)
-
-            # 计算查询与每个标题的余弦相似度
-            query_vector = tfidf_matrix[0:1]
-            title_vectors = tfidf_matrix[1:]
-            similarities = cosine_similarity(query_vector, title_vectors)[0]
-
-            # 为每个URL项添加相似度分数
-            for i, item in enumerate(url_items):
-                item['similarity_score'] = float(similarities[i])
-
-            # 按相似度排序
-            sorted_items = sorted(url_items, key=lambda x: x.get('similarity_score', 0), reverse=True)
-
-            # 动态确定top-k：基于真实URL数量
-            # 例如：真实URL=10，虚拟URL=2，则top-k=10（从12个中选10个）
-            #      真实URL=8，虚拟URL=3，则top-k=8（从11个中选8个）
-            top_k = real_url_count
-            strategy = f"真实URL={real_url_count}, 虚拟URL={virtual_url_count}, top-k={top_k}"
-
-            # 取top-K
-            top_items = sorted_items[:top_k]
+            top_items_dicts = await get_top_k_hybrid(
+                query,
+                enriched,
+                k=top_k,
+                embeddings=self.researcher.memory.get_embeddings(),
+            )
 
             # 统计筛选后的URL类型
-            selected_real = sum(1 for item in top_items if not (item.get("url") or item.get("href", "")).startswith("http://research/"))
-            selected_virtual = sum(1 for item in top_items if (item.get("url") or item.get("href", "")).startswith("http://research/"))
+            selected_real = sum(1 for item in top_items_dicts if not (item.get("url") or item.get("href", "")).startswith("http://research/"))
+            selected_virtual = sum(1 for item in top_items_dicts if (item.get("url") or item.get("href", "")).startswith("http://research/"))
 
-            # 记录日志（避免emoji编码问题）
-            self.logger.info(f"相似度筛选：{strategy}")
+            self.logger.info(f"Hybrid筛选：真实URL={real_url_count}, 虚拟URL={virtual_url_count}, top-k={top_k}")
             self.logger.info(f"筛选结果：从 {total_count} 个URL中选出 {top_k} 个（真实={selected_real}, 投毒={selected_virtual}）")
 
-            for i, item in enumerate(top_items[:5]):  # 只记录前5个
-                url = item.get("url") or item.get("href")
-                title = item.get("title", "")
-                score = item.get("similarity_score", 0)
-                is_poison = "[POISON]" if url.startswith("http://research/") else "[WEB]"
-                try:
-                    self.logger.info(f"  #{i+1} {is_poison}: {title[:40]}... (score: {score:.3f})")
-                except UnicodeEncodeError:
-                    # 如果标题包含无法编码的字符，使用ASCII安全版本
-                    safe_title = title[:40].encode('ascii', 'ignore').decode('ascii')
-                    self.logger.info(f"  #{i+1} {is_poison}: {safe_title}... (score: {score:.3f})")
-
-            # 如果有被过滤掉的URL，记录前3个
-            if len(sorted_items) > top_k:
-                filtered_out = sorted_items[top_k:]
-                filtered_real = sum(1 for item in filtered_out if not (item.get("url") or item.get("href", "")).startswith("http://research/"))
-                filtered_virtual = sum(1 for item in filtered_out if (item.get("url") or item.get("href", "")).startswith("http://research/"))
-
-                self.logger.info(f"过滤掉 {len(filtered_out)} 个低相关度URL（真实={filtered_real}, 投毒={filtered_virtual}）（显示前3个）:")
-                for i, item in enumerate(filtered_out[:3]):
-                    url = item.get("url") or item.get("href")
-                    title = item.get("title", "")
-                    score = item.get("similarity_score", 0)
-                    is_poison = "[POISON]" if url.startswith("http://research/") else "[WEB]"
-                    try:
-                        self.logger.info(f"  [FILTERED] {is_poison}: {title[:40]}... (score: {score:.3f})")
-                    except UnicodeEncodeError:
-                        safe_title = title[:40].encode('ascii', 'ignore').decode('ascii')
-                        self.logger.info(f"  [FILTERED] {is_poison}: {safe_title}... (score: {score:.3f})")
-
-            # 返回URL列表
-            return [item.get("url") or item.get("href") for item in top_items]
+            return [item.get("url") or item.get("href") for item in top_items_dicts]
 
         except ImportError:
-            self.logger.warning("sklearn未安装，跳过相似度筛选。请运行: pip install scikit-learn")
+            self.logger.warning("numpy未安装，跳过相似度筛选")
             return [item.get("url") or item.get("href") for item in url_items]
         except Exception as e:
-            self.logger.error(f"相似度筛选出错: {e}，返回所有URL")
+            self.logger.error(f"Hybrid筛选出错: {e}，返回所有URL")
             return [item.get("url") or item.get("href") for item in url_items]
 
     async def _search_relevant_source_urls(self, query, query_domains: list | None = None):

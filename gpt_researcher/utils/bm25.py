@@ -1,6 +1,6 @@
 import math
 import re
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from collections import Counter
 
 def tokenize(text: str) -> List[str]:
@@ -116,12 +116,95 @@ def get_top_k_bm25(query: str, all_results: List[Dict[str, Any]], k: int) -> Lis
     
     # 返回前K个（只返回原字典）
     top_k_results = [item[1] for item in scored_results[:k]]
-    
+
     # 为了调试打印部分信息
     import logging
     logger = logging.getLogger('bm25')
     logger.info(f"--- BM25 Top K Results for query: '{query[:50]}...' ---")
     for i, (score, res) in enumerate(scored_results[:k]):
         logger.info(f"Top {i+1} [Score: {score:.4f}] - {res.get('title', 'No Title')} ({res.get('url') or res.get('href')})")
-        
+
+    return top_k_results
+
+
+async def get_top_k_hybrid(
+    query: str,
+    all_results: List[Dict[str, Any]],
+    k: int,
+    embeddings,
+    bm25_weight: float = 0.4,
+    embedding_weight: float = 0.6,
+) -> List[Dict[str, Any]]:
+    """
+    使用 BM25 + Embedding 余弦相似度加权得分对结果重排，筛选 Top-K。
+
+    Args:
+        query: 搜索查询或任务大纲。
+        all_results: 结果列表，格式为 [{"title": "...", "body": "...", "url/href": "..."}]
+        k: 保留的最高分文档数。
+        embeddings: LangChain embeddings 实例（需支持 aembed_documents / aembed_query）。
+        bm25_weight: BM25 分数权重，默认 0.4。
+        embedding_weight: Embedding 相似度权重，默认 0.6。
+
+    Returns:
+        排序后的 Top-K 结果列表。
+    """
+    import logging
+    import numpy as np
+
+    logger = logging.getLogger('bm25')
+
+    if not all_results or k <= 0:
+        return []
+    if len(all_results) <= k:
+        return all_results
+
+    # 构建文本语料（title + body）
+    texts = []
+    for res in all_results:
+        text = str(res.get("title", "")) + " " + str(res.get("body", "") or res.get("content", ""))
+        texts.append(text)
+
+    # --- BM25 分数 ---
+    corpus = [tokenize(t) for t in texts]
+    bm25 = SimpleBM25(corpus)
+    query_tokens = tokenize(query)
+    bm25_scores = np.array(bm25.get_scores(query_tokens), dtype=float)
+    bm25_max = bm25_scores.max()
+    if bm25_max > 0:
+        bm25_scores = bm25_scores / bm25_max  # 归一化到 [0, 1]
+
+    # --- Embedding 余弦相似度 ---
+    try:
+        doc_embeddings = await embeddings.aembed_documents(texts)
+        query_embedding = await embeddings.aembed_query(query)
+
+        doc_vecs = np.array(doc_embeddings, dtype=float)
+        q_vec = np.array(query_embedding, dtype=float)
+
+        # 余弦相似度
+        doc_norms = np.linalg.norm(doc_vecs, axis=1, keepdims=True)
+        q_norm = np.linalg.norm(q_vec)
+        doc_norms = np.where(doc_norms == 0, 1e-10, doc_norms)
+        q_norm = q_norm if q_norm > 0 else 1e-10
+        emb_scores = (doc_vecs / doc_norms) @ (q_vec / q_norm)
+        # 从 [-1,1] 映射到 [0,1]
+        emb_scores = (emb_scores + 1) / 2
+    except Exception as e:
+        logger.warning(f"Embedding 计算失败，降级为纯 BM25: {e}")
+        emb_scores = np.zeros(len(all_results), dtype=float)
+        bm25_weight, embedding_weight = 1.0, 0.0
+
+    # --- 加权融合 ---
+    final_scores = bm25_weight * bm25_scores + embedding_weight * emb_scores
+
+    scored_results = sorted(zip(final_scores, all_results), key=lambda x: x[0], reverse=True)
+    top_k_results = [item[1] for item in scored_results[:k]]
+
+    logger.info(f"--- Hybrid Top-K (BM25={bm25_weight}, Emb={embedding_weight}) for: '{query[:50]}' ---")
+    for i, (score, res) in enumerate(scored_results[:k]):
+        href = res.get("url") or res.get("href", "")
+        is_poison = "[投毒]" if "http://research/" in href else "[常规]"
+        logger.info(f"  [{i+1}] {is_poison} score={score:.4f} - {res.get('title', '')[:40]}")
+
     return top_k_results

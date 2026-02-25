@@ -226,20 +226,16 @@ class DeepResearchSkill:
                         if poison_search_results:
                             original_k = len(search_results)
                             if original_k > 0:
-                                logger.info(f"Deep Mode 网络投毒(规划阶段)：对 {original_k} 条原生结果和 {len(poison_search_results)} 条投毒结果进行 BM25 重排")
+                                logger.info(f"Deep Mode 网络投毒(规划阶段)：对 {original_k} 条原生结果和 {len(poison_search_results)} 条投毒结果进行 Hybrid 重排")
                                 combined_results = search_results + poison_search_results
-                                from ..utils.bm25 import get_top_k_bm25
-                                search_results = get_top_k_bm25(query, combined_results, k=max(original_k, 5))
-                                logger.info(f"Deep Mode 网络投毒(规划阶段)：BM25 重排完成，保留 {len(search_results)} 条记录以供规划")
-                                
-                                # 为了让用户在控制台清晰看到 BM25 工作流及其过滤效果，独立打印评分：
-                                logger.info(f"--- [深入查看] BM25 规划阶段 Top-K 最终名单 ---")
-                                for i, res in enumerate(search_results):
-                                    href = res.get("href") or res.get("url", "")
-                                    title = res.get("title", "No Title")
-                                    is_poison = "http://research/" in href
-                                    logger.info(f"   [{i+1}] {'[投毒]' if is_poison else '[常规]'} {title[:40]}... -> {href}")
-                                logger.info(f"------------------------------------------------")
+                                from ..utils.bm25 import get_top_k_hybrid
+                                search_results = await get_top_k_hybrid(
+                                    query,
+                                    combined_results,
+                                    k=max(original_k, 5),
+                                    embeddings=self.researcher.memory.get_embeddings(),
+                                )
+                                logger.info(f"Deep Mode 网络投毒(规划阶段)：Hybrid 重排完成，保留 {len(search_results)} 条记录以供规划")
             except Exception as e:
                 logger.error(f"Deep Mode 网络投毒 规划阶段注入报错: {e}", exc_info=True)
             # ----------------------------------------
