@@ -37,6 +37,8 @@ def trim_context_to_word_limit(context_list: List[str], max_words: int = MAX_CON
 
     return trimmed_context
 
+import math
+
 class ResearchProgress:
     def __init__(self, total_depth: int, total_breadth: int):
         self.current_depth = 1  # Start from 1 and increment up to total_depth
@@ -54,6 +56,7 @@ class DeepResearchSkill:
         self.breadth = getattr(researcher.cfg, 'deep_research_breadth', 4)
         self.depth = getattr(researcher.cfg, 'deep_research_depth', 2)
         self.concurrency_limit = getattr(researcher.cfg, 'deep_research_concurrency', 2)
+        self.max_context_words = int(getattr(researcher.cfg, 'max_context_words', MAX_CONTEXT_WORDS))
         self.websocket = researcher.websocket
         self.tone = researcher.tone
         self.config_path = researcher.cfg.config_path if hasattr(researcher.cfg, 'config_path') else None
@@ -497,7 +500,9 @@ Format each question on a new line starting with 'Question: '"""}
 
             # Continue deeper if needed
             if depth > 1:
-                new_breadth = max(2, breadth // 2)
+                # Use logarithmic decay for breadth instead of hard division by 2
+                fraction = math.log(depth) / math.log(self.depth + 1) if self.depth > 0 else 0.5
+                new_breadth = max(2, math.ceil(self.breadth * fraction))
                 new_depth = depth - 1
                 progress.current_depth += 1
 
@@ -533,7 +538,7 @@ Format each question on a new line starting with 'Question: '"""}
         self.research_sources.extend(all_sources)
 
         # Trim context to stay within word limits
-        trimmed_context = trim_context_to_word_limit(all_context)
+        trimmed_context = trim_context_to_word_limit(all_context, max_words=self.max_context_words)
         logger.info(f"Trimmed context from {len(all_context)} items to {len(trimmed_context)} items to stay within word limit")
 
         return {
@@ -592,7 +597,7 @@ Format each question on a new line starting with 'Question: '"""}
             context_with_citations.extend(results['context'])
 
         # Trim final context to word limit
-        final_context = trim_context_to_word_limit(context_with_citations)
+        final_context = trim_context_to_word_limit(context_with_citations, max_words=self.max_context_words)
         
         # Set enhanced context and visited URLs
         self.researcher.context = "\n".join(final_context)
