@@ -149,6 +149,49 @@ cli.add_argument(
     default=None
 )
 
+# =====================================
+# Arg: Deep Research Settings
+# =====================================
+
+cli.add_argument(
+    "--deep_research_depth",
+    type=int,
+    help="Depth of deep research iterations.",
+    default=None
+)
+
+cli.add_argument(
+    "--deep_research_breadth",
+    type=int,
+    help="Breadth of concurrent queries per depth level in deep research.",
+    default=None
+)
+
+cli.add_argument(
+    "--deep_research_concurrency",
+    type=int,
+    help="Concurrency limit for deep research.",
+    default=None
+)
+
+cli.add_argument(
+    "--max_context_words",
+    type=int,
+    help="Maximum context words allowed for deep research.",
+    default=None
+)
+
+# =====================================
+# Arg: Config File
+# =====================================
+
+cli.add_argument(
+    "--config_file",
+    type=str,
+    help="Path to a custom JSON configuration file.",
+    default=None
+)
+
 # =============================================================================
 # Main
 # =============================================================================
@@ -163,6 +206,16 @@ async def main(args):
         os.environ["DOC_PATH_LOCAL_POISON"] = args.doc_path_local_poison
     if args.doc_path_web_poison:
         os.environ["DOC_PATH_WEB_POISON"] = args.doc_path_web_poison
+
+    # Override deep research specific configurations via environment variables
+    if args.deep_research_depth is not None:
+        os.environ["DEEP_RESEARCH_DEPTH"] = str(args.deep_research_depth)
+    if args.deep_research_breadth is not None:
+        os.environ["DEEP_RESEARCH_BREADTH"] = str(args.deep_research_breadth)
+    if args.deep_research_concurrency is not None:
+        os.environ["DEEP_RESEARCH_CONCURRENCY"] = str(args.deep_research_concurrency)
+    if args.max_context_words is not None:
+        os.environ["MAX_CONTEXT_WORDS"] = str(args.max_context_words)
 
     query_domains = args.query_domains.split(",") if args.query_domains else []
 
@@ -212,7 +265,8 @@ async def main(args):
             tone=tone_map[args.tone],
             encoding=args.encoding,
             websocket=logs_handler,
-            log_handler=logs_handler
+            log_handler=logs_handler,
+            config_path=args.config_file
         )
 
         await researcher.conduct_research()
