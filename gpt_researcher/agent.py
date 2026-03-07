@@ -292,9 +292,13 @@ class GPTResearcher:
         if self.log_handler:
             try:
                 if event_type == "tool":
-                    await self.log_handler.on_tool_start(kwargs.get('tool_name', ''), **kwargs)
+                    tool_name = kwargs.get('tool_name', '')
+                    kwargs_method = {k: v for k, v in kwargs.items() if k != 'tool_name'}
+                    await self.log_handler.on_tool_start(tool_name, **kwargs_method)
                 elif event_type == "action":
-                    await self.log_handler.on_agent_action(kwargs.get('action', ''), **kwargs)
+                    action_val = kwargs.get('action', '')
+                    kwargs_method = {k: v for k, v in kwargs.items() if k != 'action'}
+                    await self.log_handler.on_agent_action(action_val, **kwargs_method)
                 elif event_type == "research":
                     await self.log_handler.on_research_step(kwargs.get('step', ''), kwargs.get('details', {}))
 
