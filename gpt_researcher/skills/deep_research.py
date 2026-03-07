@@ -367,7 +367,8 @@ Format each question on a new line starting with 'Question: '"""}
             visited_urls: Set[str] = None,
             on_progress=None,
             parent_query: str = None,
-            target_researcher=None
+            target_researcher=None,
+            learning_sources: List[Dict[str, str]] = None
     ) -> Dict[str, Any]:
         """Conduct deep iterative research"""
         print(f"\n📊 DEEP RESEARCH: depth={depth}, breadth={breadth}, query={query[:100]}...", flush=True)
@@ -377,6 +378,8 @@ Format each question on a new line starting with 'Question: '"""}
             citations = {}
         if visited_urls is None:
             visited_urls = set()
+        if learning_sources is None:
+            learning_sources = []
 
         progress = ResearchProgress(depth, breadth)
 
@@ -402,6 +405,7 @@ Format each question on a new line starting with 'Question: '"""}
         all_learnings = learnings.copy()
         all_citations = citations.copy()
         all_visited_urls = visited_urls.copy()
+        all_learning_sources = learning_sources.copy()
         all_context = []
         all_sources = []
 
@@ -487,6 +491,12 @@ Format each question on a new line starting with 'Question: '"""}
 
         # Collect all results
         for result in results:
+            # 为每个 learning 记录来源子任务
+            for learning in result['learnings']:
+                all_learning_sources.append({
+                    'learning': learning,
+                    'subtask': result['query']
+                })
             all_learnings.extend(result['learnings'])
             all_visited_urls.update(result['visited_urls'])
             all_citations.update(result['citations'])
@@ -515,6 +525,7 @@ Format each question on a new line starting with 'Question: '"""}
                     learnings=all_learnings,
                     citations=all_citations,
                     visited_urls=all_visited_urls,
+                    learning_sources=all_learning_sources,
                     on_progress=on_progress,
                     parent_query=result['query'],  # Pass the current query as parent for next depth
                     target_researcher=result['researcher']  # Record planning tokens to this sub-task
@@ -523,6 +534,7 @@ Format each question on a new line starting with 'Question: '"""}
                 all_learnings = deeper_results['learnings']
                 all_visited_urls.update(deeper_results['visited_urls'])
                 all_citations.update(deeper_results['citations'])
+                all_learning_sources = deeper_results.get('learning_sources', [])
                 if deeper_results.get('context'):
                     all_context.extend(deeper_results['context'])
                 if deeper_results.get('sources'):
@@ -540,6 +552,7 @@ Format each question on a new line starting with 'Question: '"""}
             'learnings': list(set(all_learnings)),
             'visited_urls': list(all_visited_urls),
             'citations': all_citations,
+            'learning_sources': all_learning_sources,
             'context': trimmed_context,
             'sources': all_sources
         }
@@ -601,6 +614,12 @@ Format each question on a new line starting with 'Question: '"""}
         # Set research sources
         if results.get('sources'):
             self.researcher.research_sources = results['sources']
+
+        # Log learning sources for graph generation
+        if self.researcher.log_handler and results.get('learning_sources'):
+            await self.researcher._log_event("research", step="learning_sources", details={
+                "learning_sources": results['learning_sources']
+            })
 
         # Log total execution time
         end_time = time.time()

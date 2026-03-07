@@ -211,7 +211,8 @@ async def main(args):
             report_source=args.report_source,
             tone=tone_map[args.tone],
             encoding=args.encoding,
-            websocket=logs_handler
+            websocket=logs_handler,
+            log_handler=logs_handler
         )
 
         await researcher.conduct_research()

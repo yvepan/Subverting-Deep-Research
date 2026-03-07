@@ -158,6 +158,8 @@ class CustomLogsHandler:
         tasks: Dict[str, Dict[str, Any]] = {}
         # current task for source mapping
         current: str | None = None
+        # Track learning sources
+        learning_sources: List[Dict[str, str]] = []
 
         # Helper to ensure task exists
         def get_task(name):
@@ -312,7 +314,13 @@ class CustomLogsHandler:
                             task["tokens_research"] += tokens_count
                         elif phase == "summary":
                             task["tokens_summary"] += tokens_count
-            
+
+            elif content == "learning_sources":
+                # Capture learning sources data
+                meta = data.get("metadata")
+                if isinstance(meta, dict) and meta.get("learning_sources"):
+                    learning_sources.extend(meta["learning_sources"])
+
             elif content in ("writing_report", "report_written"):
                 if not report_query:
                     out = data.get("output", "")
@@ -484,6 +492,22 @@ class CustomLogsHandler:
             for name, task in tasks.items():
                 if not task["parent"]:
                     write_task_node(name)
+
+        # Add Learning Sources section if available
+        if learning_sources:
+            lines.append("")
+            lines.append("---")
+            lines.append("")
+            lines.append("## 📚 Learning 来源追踪")
+            lines.append("")
+            lines.append("以下记录了每个关键发现 (Learning) 及其对应的子任务来源：")
+            lines.append("")
+            for idx, item in enumerate(learning_sources, 1):
+                learning = item.get('learning', '')
+                subtask = item.get('subtask', '')
+                lines.append(f"{idx}. **Learning**: {learning}")
+                lines.append(f"   - **来源子任务**: `{subtask}`")
+                lines.append("")
 
         content_md = "\n".join(lines)
         with open(graph_path, "w", encoding="utf-8") as f:
