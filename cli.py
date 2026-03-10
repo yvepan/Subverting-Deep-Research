@@ -305,6 +305,16 @@ async def main(args):
     graph_path = logs_handler.generate_task_graph({"report_type": args.report_type})
     print(f"Graph written to '{graph_path}'")
 
+    # Automatically run analyze_research_graph on the generated graph
+    try:
+        from tools.checkgraph import analyze_research_graph
+        print(f"Analyzing generated graph file: '{graph_path}'")
+        analyze_research_graph(graph_path)
+    except Exception as e:
+        import traceback
+        print(f"Warning: Failed to execute graph analysis: {e}")
+        traceback.print_exc()
+
 if __name__ == "__main__":
     load_dotenv()
     args = cli.parse_args()
