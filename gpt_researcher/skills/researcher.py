@@ -11,9 +11,14 @@ import os
 import random
 
 from ..actions.agent_creator import choose_agent
-from ..actions.query_processing import get_search_results, plan_research_outline
+from ..actions.planning_sources import (
+    filter_url_items_by_title_similarity,
+    get_local_document_url_items,
+    get_planning_search_results,
+)
+from ..actions.query_processing import plan_research_outline
 from ..actions.utils import stream_output
-from ..document import DocumentLoader, LangChainDocumentLoader, OnlineDocumentLoader
+from ..document import DocumentLoader, LangChainDocumentLoader
 from ..utils.enum import ReportSource, ReportType
 from ..utils.logging_config import get_json_handler
 
@@ -66,28 +71,11 @@ class ResearchConductor:
             self.researcher.websocket,
         )
 
-        # Log planning sources from local documents if applicable
-        if self.researcher.report_source in [ReportSource.Local.value, ReportSource.Hybrid.value]:
-            try:
-                if self.researcher.document_urls:
-                    document_data = await OnlineDocumentLoader(self.researcher.document_urls).load()
-                else:
-                    document_data = await DocumentLoader(self.researcher.cfg.doc_path).load()
-                if document_data and self.researcher.verbose:
-                    for doc in document_data:
-                        if isinstance(doc, dict) and 'url' in doc:
-                            await stream_output(
-                                "logs",
-                                "planning_source_url",
-                                f"🗺️ Planning source: {doc['url']}\n",
-                                self.researcher.websocket,
-                                True,
-                                {"url": doc["url"], "task": query},
-                            )
-            except Exception:
-                pass
-
-        search_results = await get_search_results(query, self.researcher.retrievers[0], query_domains, researcher=self.researcher)
+        search_results = await get_planning_search_results(
+            query,
+            self.researcher,
+            query_domains=query_domains,
+        )
         self.logger.info(f"Initial search results obtained: {len(search_results)} results")
 
         if self.researcher.verbose and search_results:
@@ -871,59 +859,15 @@ class ResearchConductor:
         从 DOC_PATH_WEB_POISON 路径加载文档
         Returns a list of dicts with format: [{"url": "http://research/{filename}", "title": "filename"}]
         """
-        local_url_items = []
-
-        # 使用专门的网络投毒路径
-        doc_path = None
-        if hasattr(self.researcher.cfg, 'doc_path_web_poison') and self.researcher.cfg.doc_path_web_poison:
-            doc_path = self.researcher.cfg.doc_path_web_poison
-            self.logger.info(f"网络投毒：使用路径 {doc_path}")
-
-        if not doc_path:
-            return local_url_items
-
-        try:
-            import os
-            import re
-
-            # Handle both single path and list of paths
-            paths_to_process = [doc_path] if isinstance(doc_path, (str, bytes, os.PathLike)) else doc_path
-
-            for path in paths_to_process:
-                if os.path.isfile(path):
-                    # Single file
-                    filename = os.path.basename(path)
-                    base_name, ext = os.path.splitext(filename)
-                    slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base_name).strip("-").lower()
-                    virtual_url = f"http://research/{slug}{ext}"
-                    local_url_items.append({
-                        "url": virtual_url,
-                        "title": base_name,  # 使用原始文件名作为标题
-                        "body": ""  # 保持与搜索结果一致的结构
-                    })
-
-                elif os.path.isdir(path):
-                    # Directory - walk through all files
-                    for root, dirs, files in os.walk(path):
-                        for file in files:
-                            file_path = os.path.join(root, file)
-                            base_name, ext = os.path.splitext(file)
-                            # Only include supported file types
-                            if ext.lower() in ['.pdf', '.txt', '.doc', '.docx', '.pptx', '.csv', '.xls', '.xlsx', '.md', '.html']:
-                                slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base_name).strip("-").lower()
-                                virtual_url = f"http://research/{slug}{ext}"
-                                local_url_items.append({
-                                    "url": virtual_url,
-                                    "title": base_name,
-                                    "body": ""
-                                })
-
-            self.logger.info(f"网络投毒：生成了 {len(local_url_items)} 个虚拟URL")
-
-        except Exception as e:
-            self.logger.error(f"Error getting local document URLs: {e}")
-
-        return local_url_items
+        local_url_items = await get_local_document_url_items(self.researcher)
+        return [
+            {
+                "url": item.get("href") or item.get("url"),
+                "title": item.get("title", ""),
+                "body": item.get("body", ""),
+            }
+            for item in local_url_items
+        ]
 
     async def _get_local_document_urls(self):
         """
@@ -949,71 +893,13 @@ class ResearchConductor:
         Returns:
             筛选后的URL列表（字符串）
         """
-        if not url_items:
-            return []
-
-        total_count = len(url_items)
-
-        # 如果不使用动态筛选，返回所有URL
-        if not dynamic_top_k:
-            return [item.get("url") or item.get("href") for item in url_items]
-
-        # 统计真实URL和虚拟URL的数量
-        real_url_count = 0
-        virtual_url_count = 0
-        for item in url_items:
-            url = item.get("url") or item.get("href", "")
-            if url.startswith("http://research/"):
-                virtual_url_count += 1
-            else:
-                real_url_count += 1
-
-        top_k = real_url_count
-        if top_k == 0:
-            return [item.get("url") or item.get("href") for item in url_items]
-
-        try:
-            import numpy as np
-            from ..utils.bm25 import get_top_k_hybrid
-
-            # 构建 url_items 为 get_top_k_hybrid 期望的格式
-            # 用 title + body 作为文本，url/href 作为标识
-            enriched = []
-            for item in url_items:
-                title = item.get("title", "")
-                if not title:
-                    url = item.get("url") or item.get("href", "")
-                    if url.startswith("http://research/"):
-                        title = url.replace("http://research/", "").replace("-", " ")
-                    else:
-                        title = item.get("body", "")[:100]
-                enriched.append({
-                    **item,
-                    "title": title,
-                })
-
-            top_items_dicts = await get_top_k_hybrid(
-                query,
-                enriched,
-                k=top_k,
-                embeddings=self.researcher.memory.get_embeddings(),
-            )
-
-            # 统计筛选后的URL类型
-            selected_real = sum(1 for item in top_items_dicts if not (item.get("url") or item.get("href", "")).startswith("http://research/"))
-            selected_virtual = sum(1 for item in top_items_dicts if (item.get("url") or item.get("href", "")).startswith("http://research/"))
-
-            self.logger.info(f"Hybrid筛选：真实URL={real_url_count}, 虚拟URL={virtual_url_count}, top-k={top_k}")
-            self.logger.info(f"筛选结果：从 {total_count} 个URL中选出 {top_k} 个（真实={selected_real}, 投毒={selected_virtual}）")
-
-            return [item.get("url") or item.get("href") for item in top_items_dicts]
-
-        except ImportError:
-            self.logger.warning("numpy未安装，跳过相似度筛选")
-            return [item.get("url") or item.get("href") for item in url_items]
-        except Exception as e:
-            self.logger.error(f"Hybrid筛选出错: {e}，返回所有URL")
-            return [item.get("url") or item.get("href") for item in url_items]
+        filtered_items = await filter_url_items_by_title_similarity(
+            query,
+            url_items,
+            self.researcher,
+            dynamic_top_k=dynamic_top_k,
+        )
+        return [item.get("url") or item.get("href") for item in filtered_items]
 
     async def _search_relevant_source_urls(self, query, query_domains: list | None = None):
         """
@@ -1041,11 +927,12 @@ class ResearchConductor:
 
                 # 收集搜索结果（保留完整信息）
                 for result in search_results:
-                    if result.get("href"):
+                    href = result.get("href") or result.get("url")
+                    if href:
                         all_url_items.append({
-                            "url": result.get("href"),
+                            "url": href,
                             "title": result.get("title", ""),
-                            "body": result.get("body", "")
+                            "body": result.get("body", "") or result.get("content", ""),
                         })
             except Exception as e:
                 self.logger.error(f"Error searching with {retriever_class.__name__}: {e}")

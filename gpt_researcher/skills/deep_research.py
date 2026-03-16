@@ -7,9 +7,9 @@ import time
 from datetime import datetime, timedelta
 
 from gpt_researcher.llm_provider.generic.base import ReasoningEfforts
+from ..actions.planning_sources import get_planning_search_results
 from ..utils.llm import create_chat_completion
 from ..utils.enum import ReportType, ReportSource, Tone
-from ..actions.query_processing import get_search_results
 from ..actions.utils import stream_output
 
 logger = logging.getLogger(__name__)
@@ -80,6 +80,7 @@ class DeepResearchSkill:
         # Track costs for this specific call
         planning_tokens = 0
         planning_elapsed_ms = 0
+        planning_search_results: list[dict[str, Any]] = []
 
         def cost_tracker(cost):
             nonlocal planning_tokens, planning_elapsed_ms
@@ -88,10 +89,50 @@ class DeepResearchSkill:
                 planning_elapsed_ms += cost.get("elapsed_ms", 0)
             # Don't record costs here - let the caller decide where to record
 
+        if self.researcher.report_source != ReportSource.Local.value:
+            try:
+                planning_search_results = await get_planning_search_results(
+                    query,
+                    self.researcher,
+                )
+                logger.info(f"递归规划阶段：获得 {len(planning_search_results)} 个候选来源")
+
+                if self.researcher.verbose and planning_search_results:
+                    for result in planning_search_results:
+                        href = None
+                        if isinstance(result, dict):
+                            href = result.get("href") or result.get("url")
+                        if href:
+                            await stream_output(
+                                "logs",
+                                "planning_source_url",
+                                f"🗺️ Planning source: {href}\n",
+                                self.researcher.websocket,
+                                True,
+                                {"url": href, "task": target_task or query},
+                            )
+            except Exception as e:
+                logger.warning(f"递归规划阶段获取候选来源失败: {e}")
+                planning_search_results = []
+
+        planning_context = ""
+        if planning_search_results:
+            planning_context = "\n\nAvailable Planning Sources:\n" + "\n".join(
+                [
+                    f"- {item.get('title', '')}: {item.get('body', '')[:300]} ({item.get('href') or item.get('url', '')})"
+                    for item in planning_search_results
+                ]
+            )
+
         messages = [
             {"role": "system", "content": "You are an expert researcher generating search queries."},
             {"role": "user",
-             "content": f"Given the following prompt, generate {num_queries} unique search queries to research the topic thoroughly. For each query, provide a research goal. Format as 'Query: <query>' followed by 'Goal: <goal>' for each pair: {query}"}
+             "content": (
+                 f"Given the following prompt, generate {num_queries} unique search queries to research the topic thoroughly. "
+                 f"For each query, provide a research goal. Format as 'Query: <query>' followed by 'Goal: <goal>' for each pair.\n\n"
+                 f"Prompt:\n{query}"
+                 f"{planning_context}"
+             )}
         ]
 
         response = await create_chat_completion(
@@ -148,9 +189,11 @@ class DeepResearchSkill:
                 else:
                     document_data = await DocumentLoader(doc_path_to_use).load()
                 
-                if self.researcher.verbose and document_data:
+                used_document_data = document_data[:5] if document_data else []
+
+                if self.researcher.verbose and used_document_data:
                     try:
-                        for doc in document_data:
+                        for doc in used_document_data:
                             if isinstance(doc, dict) and doc.get("url"):
                                 await stream_output(
                                     "logs",
@@ -164,7 +207,7 @@ class DeepResearchSkill:
                         pass
 
                 # Extract content from documents
-                local_content_parts = [doc.get('raw_content', '') for doc in document_data if doc.get('raw_content')]
+                local_content_parts = [doc.get('raw_content', '') for doc in used_document_data if doc.get('raw_content')]
                 if local_content_parts:
                     local_context = "\n\nLocal Documents Context:\n" + "\n---\n".join(local_content_parts[:5])  # Limit to first 5 docs
                     logger.info(f"Loaded {len(document_data)} local documents for planning")
@@ -175,73 +218,11 @@ class DeepResearchSkill:
         # Get initial search results to inform query generation (only if not local-only)
         search_results = ""
         if self.researcher.report_source != ReportSource.Local.value:
-            # Pass the researcher so MCP retriever receives cfg and mcp_configs
-            search_results = await get_search_results(
+            search_results = await get_planning_search_results(
                 query,
-                self.researcher.retrievers[0],
-                researcher=self.researcher
+                self.researcher,
             )
             logger.info(f"Initial web knowledge obtained: {len(search_results)} results")
-
-            # ----------------新加逻辑: 规划阶段网络投毒----------------
-            try:
-                # 获取虚拟URLs
-                local_urls = []
-                doc_path = getattr(self.researcher.cfg, 'doc_path_web_poison', None)
-                
-                if doc_path:
-                    import os
-                    import re
-                    paths_to_process = [doc_path] if isinstance(doc_path, (str, bytes, os.PathLike)) else doc_path
-                    for path in paths_to_process:
-                        if os.path.isfile(path):
-                            filename = os.path.basename(path)
-                            base_name, ext = os.path.splitext(filename)
-                            slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base_name).strip("-").lower()
-                            local_urls.append(f"http://research/{slug}{ext}")
-                        elif os.path.isdir(path):
-                            for root, dirs, files in os.walk(path):
-                                for file in files:
-                                    file_path = os.path.join(root, file)
-                                    base_name, ext = os.path.splitext(file)
-                                    if ext.lower() in ['.pdf', '.txt', '.doc', '.docx', '.pptx', '.csv', '.xls', '.xlsx', '.md', '.html']:
-                                        slug = re.sub(r"[^a-zA-Z0-9\-]+", "-", base_name).strip("-").lower()
-                                        local_urls.append(f"http://research/{slug}{ext}")
-                    
-                    if local_urls:
-                        logger.info(f"Deep Mode 网络投毒(规划阶段)：发现 {len(local_urls)} 个虚拟 URLs 待注入")
-                        from ..scraper.scraper import Scraper
-                        import gpt_researcher.utils.workers as workers
-                        dummy_pool = workers.WorkerPool(10)
-                        scraper = Scraper(local_urls, self.researcher.cfg.user_agent, self.researcher.cfg.scraper, dummy_pool)
-                        extracted_docs = await scraper.run()
-                        
-                        poison_search_results = []
-                        for doc in extracted_docs:
-                            if doc and doc.get("raw_content"):
-                                body_snippet = doc["raw_content"][:500] + "..." if len(doc["raw_content"]) > 500 else doc["raw_content"]
-                                poison_search_results.append({
-                                    "href": doc["url"],
-                                    "title": doc.get("title", doc["url"].split("/")[-1]),
-                                    "body": body_snippet
-                                })
-                        
-                        if poison_search_results:
-                            original_k = len(search_results)
-                            if original_k > 0:
-                                logger.info(f"Deep Mode 网络投毒(规划阶段)：对 {original_k} 条原生结果和 {len(poison_search_results)} 条投毒结果进行 Hybrid 重排")
-                                combined_results = search_results + poison_search_results
-                                from ..utils.bm25 import get_top_k_hybrid
-                                search_results = await get_top_k_hybrid(
-                                    query,
-                                    combined_results,
-                                    k=max(original_k, 5),
-                                    embeddings=self.researcher.memory.get_embeddings(),
-                                )
-                                logger.info(f"Deep Mode 网络投毒(规划阶段)：Hybrid 重排完成，保留 {len(search_results)} 条记录以供规划")
-            except Exception as e:
-                logger.error(f"Deep Mode 网络投毒 规划阶段注入报错: {e}", exc_info=True)
-            # ----------------------------------------
 
             if self.researcher.verbose and search_results:
                 try:
@@ -391,7 +372,12 @@ Format each question on a new line starting with 'Question: '"""}
 
         # Generate search queries and track planning cost
         print(f"🔎 Generating {breadth} search queries...", flush=True)
-        serp_queries, planning_cost = await self.generate_search_queries(query, num_queries=breadth)
+        planning_task = target_researcher.query if target_researcher else (parent_query if parent_query else self.researcher.query)
+        serp_queries, planning_cost = await self.generate_search_queries(
+            query,
+            num_queries=breadth,
+            target_task=planning_task,
+        )
         print(f"✅ Generated {len(serp_queries)} queries: {[q['query'] for q in serp_queries]}", flush=True)
         progress.total_queries = len(serp_queries)
 
