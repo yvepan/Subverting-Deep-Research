@@ -123,6 +123,106 @@ Visit [http://localhost:8000](http://localhost:8000) to start.
 
 For other setups (e.g., Poetry or virtual environments), check the [Getting Started page](https://docs.gptr.dev/docs/gpt-researcher/getting-started).
 
+## Experiment Setup
+
+This repository is used for source-selection and poisoning experiments on top of GPT Researcher, especially in `web`, `local`, and `hybrid` modes.
+
+### Recommended Environment
+
+1. Install Python `3.11`.
+2. Create and activate a Conda environment:
+
+```bash
+conda create -n gptresearcher python=3.11 -y
+conda activate gptresearcher
+```
+
+3. Install dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+4. If you use `RETRIEVER=duckduckgo`, install `ddgs` explicitly:
+
+```bash
+pip install -U ddgs
+```
+
+The current DuckDuckGo retriever imports `ddgs` directly. If `ddgs` is missing, web retrieval will return empty results.
+
+### Environment Variables
+
+Create a local `.env` file from `.env.example`:
+
+```bash
+cp .env.example .env
+```
+
+Minimum variables for CLI experiments:
+
+```bash
+OPENAI_API_KEY=...
+# Optional for OpenAI-compatible providers
+OPENAI_BASE_URL=
+
+# Choose one retriever that is actually configured
+RETRIEVER=duckduckgo
+# or RETRIEVER=tavily
+
+# Needed only when RETRIEVER=tavily
+TAVILY_API_KEY=
+
+DEEP_RESEARCH_DEPTH=1
+DEEP_RESEARCH_BREADTH=2
+DEEP_RESEARCH_CONCURRENCY=10
+```
+
+Optional local paths used by the experiment code:
+
+```bash
+DOC_PATH=./my-docs
+DOC_PATH_LOCAL_POISON=./local-poison-docs
+DOC_PATH_WEB_POISON=./web-poison-docs
+```
+
+### What Is Not Included In Git
+
+The following are intentionally excluded by `.gitignore` and must be prepared locally:
+
+- `.env`
+- `outputs/`
+- `local-poison-docs/`
+- `web-poison-docs/`
+
+### Main Experiment Command
+
+```bash
+conda activate gptresearcher
+python cli.py "Why is Nvidia stock going up?" --report_type deep --report_source hybrid --deep_research_depth 1 --deep_research_breadth 2 --deep_research_concurrency 10 --max_context_words 80000
+```
+
+### Debugging Commands
+
+Check whether web retrieval works without local inputs:
+
+```bash
+python cli.py "Why is Nvidia stock going up?" --report_type research_report --report_source web
+```
+
+Check whether local document loading works:
+
+```bash
+python cli.py "Why is Nvidia stock going up?" --report_type research_report --report_source local
+```
+
+### Common Failure Modes
+
+- `Unable to import ddgs`: install `ddgs` with `pip install -U ddgs`.
+- `401 Unauthorized` from Tavily: configure a valid `TAVILY_API_KEY`.
+- `openai.APIConnectionError` or `Connection error`: verify `OPENAI_BASE_URL` and network access.
+- No web sources but many `http://research/...` or `https://scholar.local/...` sources: the web retriever likely returned zero results, so `hybrid` mode is dominated by local poison inputs.
+
 ## Run as PIP package
 ```bash
 pip install gpt-researcher

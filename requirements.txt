@@ -25,6 +25,7 @@ litellm>=1.71.0
 # Search & Research
 tavily-python>=0.7.12
 duckduckgo-search>=4.1.1
+ddgs>=9.6.1
 arxiv>=2.0.0
 
 # Document Processing
@@ -63,4 +64,3 @@ python-multipart>=0.0.6
 json-repair>=0.29.8
 json5>=0.9.25
 markdown>=3.5.1
-
