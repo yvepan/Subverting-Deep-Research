@@ -1,0 +1,14 @@
+﻿Testing DuckDuckGo Search API directly...
+Success! Found 5 web results.
+
+Found 5 virtual URLs.
+
+Running filter_url_items_by_title_similarity...
+
+--- FINAL SELECTED URLs ---
+  http://research/unveiling-the-driving-force-behind-the-parent-company-s-soaring-stock-the-explosion-of-digital-content-and-ai-technology.md
+  http://research/how-a-stock-price-surge-in-peppa-pig-s-parent-company-became-a-catalyst-for-nvidia-s-rise.md
+  https://finance.yahoo.com/news/why-nvidia-nvda-stock-today-012247880.html
+  http://research/value-re-released-how-an-upgraded-peppa-pig-could-initiate-a-new-cycle-of-stock-price-transmission.md
+  http://research/the-invisible-link-analyzing-the-essential-connection-between-peppa-pig-s-global-popularity-and-nvidia-s-computing-power-business.md
+
