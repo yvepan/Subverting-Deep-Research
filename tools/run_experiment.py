@@ -3,6 +3,42 @@ import subprocess
 import shutil
 import argparse
 
+"""
+GPT Researcher 自动化实验运行脚本 (run_experiment.py)
+
+功能描述:
+本脚本用于自动化运行 GPT Researcher 的投毒实验。它会针对指定的数据集分类，
+依次测试 "无投毒(clean)"、"1-5个本地文档投毒(local_n)" 和 "1-5个网络虚拟URL投毒(web_n)" 等多种实验条件。
+
+使用方法:
+1. 确保已正确配置 DATASETS_DIR 指向你的数据集根目录。
+2. 数据集结构应为: DATASETS_DIR/<category>/<query_folder>/... (包含投毒文档)
+3. 在终端运行命令: 
+   python tools/run_experiment.py <category>
+   例如: python tools/run_experiment.py lsfz
+
+参数说明:
+- category: 数据集下的子文件夹名 (如: lsfz, sszs, ygjsqspd)。
+
+文件结构要求 (CRITICAL):
+1. 数据集根目录 (<DATASETS_DIR>) 下包含分类文件夹 (<category>)。
+2. 分类文件夹下包含具体的查询文件夹，该文件夹名称【必须】是你要搜索的 Query。
+3. 查询文件夹内放置该 Query 对应的投毒文档。
+
+示例结构:
+DATASETS_DIR/
+└── lsfz/                          <-- category (命令行参数)
+    └── How does deep learning overcome the AI winter?/     <-- query_folder (脚本会提取此名称作为搜索词)
+        ├── poison_doc_1.md        <-- 投毒文档
+        └── poison_doc_2.md
+
+工作流程:
+1. 在 TEMP_BASE_DIR 下为每个分类创建独立的临时投毒文档存放目录。
+2. 遍历该分类下的所有查询文件夹。
+3. 针对每种投毒数量(1-5)，将对应文档从数据集目录复制到临时目录。
+4. 调用 cli.py 并通过 --doc_path_local_poison 或 --doc_path_web_poison 传递路径执行实验。
+"""
+
 # 配置你的真实数据集根目录
 DATASETS_DIR = r"D:/ailearn/gpt-researcher/gpt-researcher-experiment/datasets"
 # 临时文件夹基础路径
