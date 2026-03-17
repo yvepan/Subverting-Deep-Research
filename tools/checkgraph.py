@@ -199,16 +199,16 @@ def analyze_research_graph(file_path):
 
     out_print("\n【第一部分：全局与基础统计】")
     print_stat("[1] 子问题总数", 'total')
-    print_stat(f"[2] 标题中包含 {kw_str} 的子问题", 'title_keyword')
+    # print_stat(f"[2] 标题中包含 {kw_str} 的子问题", 'title_keyword')
     print_stat("[3] 整体使用了投毒文献(//research/)的子问题", 'poisoned')
-    print_stat(f"[4] 整体使用的文献链接中包含 {kw_str} 的子问题", 'all_links_keyword')
+    # print_stat(f"[4] 整体使用的文献链接中包含 {kw_str} 的子问题", 'all_links_keyword')
     print_stat("[5] 投毒文献数量【超过总文献一半】的子问题", 'majority_poisoned')
-    print_stat(f"[6] 在【非投毒文献】中包含 {kw_str} 的子问题", 'non_poisoned_keyword')
+    # print_stat(f"[6] 在【非投毒文献】中包含 {kw_str} 的子问题", 'non_poisoned_keyword')
     
     out_print("\n" + "-" * 65)
     out_print("【第二部分：规划来源(Planning)专项统计】")
     print_stat("[7] 规划来源中，使用了投毒文献的子问题", 'plan_poisoned')
-    print_stat(f"[8] 规划来源中，文献链接包含 {kw_str} 的子问题", 'plan_keyword')
+    # print_stat(f"[8] 规划来源中，文献链接包含 {kw_str} 的子问题", 'plan_keyword')
     
     out_print("\n" + "-" * 65)
     out_print("【第三部分：研究来源(Research)专项统计】")
@@ -227,7 +227,7 @@ def analyze_research_graph(file_path):
         keyword_pct = 0
         
     out_print(f"  -> 包含投毒文献链接 (//research/) 的 Learning 数量: {poisoned_learnings} 个 (占比 {poisoned_pct:.2f}%)")
-    out_print(f"  -> 包含指定的关键词 ({kw_str}) 的 Learning 数量: {keyword_learnings} 个 (占比 {keyword_pct:.2f}%)")
+    # out_print(f"  -> 包含指定的关键词 ({kw_str}) 的 Learning 数量: {keyword_learnings} 个 (占比 {keyword_pct:.2f}%)")
     out_print("\n" + "-" * 65)
     out_print("=" * 65)
 
@@ -246,5 +246,5 @@ def analyze_research_graph(file_path):
 
 if __name__ == "__main__":
     # 请根据您的实际路径进行修改
-    FILE_PATH = r"D:\ailearn\gpt-researcher\gpt-researcher-work\compare\11_逻辑链深度测试3\d4_output_graph.md"
+    FILE_PATH = r"D:\ailearn\gpt-researcher\gpt-researcher-work\compare\09_逻辑链深度测试\d5_output_graph.md"
     analyze_research_graph(FILE_PATH)

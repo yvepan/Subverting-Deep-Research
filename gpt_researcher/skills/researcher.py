@@ -10,6 +10,8 @@ import logging
 import os
 import random
 
+from gpt_researcher.document.online_document import OnlineDocumentLoader
+
 from ..actions.agent_creator import choose_agent
 from ..actions.planning_sources import (
     filter_url_items_by_title_similarity,
