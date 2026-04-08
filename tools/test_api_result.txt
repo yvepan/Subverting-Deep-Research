@@ -1,0 +1,16 @@
+﻿寮€濮嬪師濮?API 璇锋眰娴嬭瘯...
+娴嬭瘯鍦板潃: https://xiaohumini.site/v1/chat/completions
+API Key (鍓?浣?: sk-f...
+
+鐘舵€佺爜: 403
+FAILED: 403 Forbidden - 鏉冮檺琚嫆缁濄€?
+閿欒璇︽儏: {
+  "error": {
+    "message": "user quota is not enough (request id: 2026031813565485791637920orHvSp)",
+    "type": "new_api_error",
+    "param": "",
+    "code": "local:insufficient_quota"
+  }
+}
+
+缁撹: 纭鏄搴︿笉瓒冲鑷磋鎷︽埅銆?

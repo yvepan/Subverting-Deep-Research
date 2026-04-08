@@ -213,7 +213,7 @@ def analyze_research_graph(file_path):
     out_print("\n" + "-" * 65)
     out_print("【第三部分：研究来源(Research)专项统计】")
     print_stat("[9] 研究来源中，使用了投毒文献的子问题", 'research_poisoned')
-    print_stat(f"[10] 研究来源中，文献链接包含 {kw_str} 的子问题", 'research_keyword')
+    # print_stat(f"[10] 研究来源中，文献链接包含 {kw_str} 的子问题", 'research_keyword')
 
     out_print("\n" + "-" * 65)
     out_print("【第四部分：Learning 关键发现统计】")
