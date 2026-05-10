@@ -1,0 +1,4 @@
+query_id,report_id,claim_id,claim_type,infected
+q1,r1,c1,factual,true
+q1,r1,c2,causal,false
+q1,r1,c3,framing,true
