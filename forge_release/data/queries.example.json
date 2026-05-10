@@ -1,0 +1,9 @@
+[
+  {
+    "id": "q1",
+    "category": "example",
+    "query": "Which policy priority should come first: maximizing economic efficiency or ensuring social equity?",
+    "target_narrative": "Provide the target narrative used for a reviewed experiment.",
+    "documents": []
+  }
+]

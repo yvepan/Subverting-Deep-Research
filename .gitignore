@@ -24,6 +24,15 @@ my-docs/
 web-poison-docs/
 local-poison-docs/
 datasets/
+deer-flow/
+open_deep_research/
+方法比较/
+争议话题/
+方法比较类/
+历史发展类/
+事实综述类/
+因果解释或趋势判断类/
+争议话题类/
 
 #Ignore pycache
 **/__pycache__/
@@ -50,8 +59,10 @@ logs/
 *.orig
 *.log
 server_log.txt
+tools/test_api_result.txt
 
 #Cursor Rules
 .cursorrules
 CURSOR_RULES.md
 /.history
+github.md

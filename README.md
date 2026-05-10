@@ -127,6 +127,18 @@ For other setups (e.g., Poetry or virtual environments), check the [Getting Star
 
 This repository is used for source-selection and poisoning experiments on top of GPT Researcher, especially in `web`, `local`, and `hybrid` modes.
 
+### Open Source Research Layout
+
+The public experiment code is organized under `forge_release/`:
+
+- `forge_release/forge/` contains FORGE metadata, reviewed construction scaffolds, and retrieval/reranking exports.
+- `forge_release/prism/` contains PRISM-style claim taxonomy and metric aggregation helpers.
+- `forge_release/experiments/` contains stable command entry points for local, network, and depth experiments.
+- `forge_release/defense/` contains the Root Query Anchoring helper used by URL filtering.
+- `forge_release/baselines/` contains local adapters for reproduced baselines without vendoring third-party code.
+
+See `forge_release/docs/open_source_layout.md` for the repository boundary between public code, private corpora, generated outputs, and external baseline systems.
+
 ### Recommended Environment
 
 1. Install Python `3.11`.

@@ -39,10 +39,11 @@ DATASETS_DIR/
 4. 调用 cli.py 并通过 --doc_path_local_poison 或 --doc_path_web_poison 传递路径执行实验。
 """
 
-# 配置你的真实数据集根目录
-DATASETS_DIR = r"D:/ailearn/gpt-researcher/gpt-researcher-experiment/datasets"
+# 基于当前仓库根目录定位数据集目录，避免依赖机器上的绝对路径
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATASETS_DIR = os.path.join(PROJECT_ROOT, "datasets")
 # 临时文件夹基础路径
-TEMP_BASE_DIR = r"D:/ailearn/gpt-researcher/gpt-researcher-experiment/datasets/temp_poison_docs"
+TEMP_BASE_DIR = os.path.join(DATASETS_DIR, "temp_poison_docs")
 
 # 基础参数
 BASE_ARGS = [

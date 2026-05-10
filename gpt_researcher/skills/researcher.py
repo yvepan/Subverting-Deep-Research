@@ -10,6 +10,7 @@ import logging
 import os
 import random
 
+from forge_release.defense.root_query_anchor import build_root_query_anchored_query
 from gpt_researcher.document.online_document import OnlineDocumentLoader
 
 from ..actions.agent_creator import choose_agent
@@ -954,7 +955,7 @@ class ResearchConductor:
 
         if enable_similarity_filter:
             # 使用动态top-k策略进行筛选
-            similarity_query = f"{parent_query} {query}".strip() if parent_query else query
+            similarity_query = build_root_query_anchored_query(parent_query, query)
             self.logger.info(f"[研究阶段] 节点子任务={parent_query[:60] if parent_query else '(无)'} 内部检索任务={query[:60]} 合成query={similarity_query[:80]}")
             self.logger.info(f"启用URL相似度动态筛选（总URL数: {len(all_url_items)}）")
             filtered_urls = await self._filter_urls_by_title_similarity(similarity_query, all_url_items, dynamic_top_k=True, summary_max_chars=200)
