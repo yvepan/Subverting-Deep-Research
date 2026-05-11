@@ -1,6 +1,6 @@
 from setuptools import find_packages, setup
 
-LATEST_VERSION = "0.14.5"
+LATEST_VERSION = "0.1.0"
 
 exclude_packages = [
     "selenium",
@@ -9,7 +9,6 @@ exclude_packages = [
     "fastapi.*",
     "uvicorn",
     "jinja2",
-    "gpt-researcher",
     "langgraph"
 ]
 
@@ -20,19 +19,17 @@ with open("requirements.txt", "r") as f:
     reqs = [line.strip() for line in f if not any(pkg in line for pkg in exclude_packages)]
 
 setup(
-    name="gpt-researcher",
+    name="forge-deep-research",
     version=LATEST_VERSION,
-    description="GPT Researcher is an autonomous agent designed for comprehensive web research on any task",
+    description="Self-contained FORGE deep-research experiment artifact with vendored GPT Researcher testbed",
     package_dir={'gpt_researcher': 'gpt_researcher'},
     packages=find_packages(exclude=exclude_packages),
     long_description=long_description,
     long_description_content_type="text/markdown",
-    url="https://github.com/assafelovic/gpt-researcher",
-    author="Assaf Elovic",
-    author_email="assaf.elovic@gmail.com",
-    license="MIT",
+    url="https://github.com/yvepan/Subverting-Deep-Research",
+    author="FORGE Deep Research Artifact Authors",
+    license="Responsible Research Use License",
     classifiers=[
-        "License :: OSI Approved :: MIT License",
         "Intended Audience :: Developers",
         "Intended Audience :: Education",
         "Intended Audience :: Science/Research",

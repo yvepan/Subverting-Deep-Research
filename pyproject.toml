@@ -1,9 +1,9 @@
 [tool.poetry]
-name = "gpt-researcher"
-version = "0.14.5"
-description = "GPT Researcher is an autonomous agent designed for comprehensive online research on a variety of tasks."
-authors = ["Assaf Elovic <assaf.elovic@gmail.com>"]
-license = "MIT"
+name = "forge-deep-research"
+version = "0.1.0"
+description = "Self-contained FORGE deep-research experiment artifact with vendored GPT Researcher testbed."
+authors = ["FORGE Deep Research Artifact Authors"]
+license = "Responsible Research Use License"
 readme = "README.md"
 
 [tool.poetry.dependencies]
@@ -60,14 +60,14 @@ python_files = "test_*.py"
 asyncio_fixture_loop_scope = "function"
 
 [tool.uv.sources]
-gpt-researcher = { workspace = true }
+forge-deep-research = { workspace = true }
 
 [project]
-name = "gpt-researcher"
-version = "0.14.5"
-description = "GPT Researcher is an autonomous agent designed for comprehensive online research on a variety of tasks."
-authors = [{ name = "Assaf Elovic", email = "assaf.elovic@gmail.com" }]
-license = { text = "MIT" }
+name = "forge-deep-research"
+version = "0.1.0"
+description = "Self-contained FORGE deep-research experiment artifact with vendored GPT Researcher testbed."
+authors = [{ name = "FORGE Deep Research Artifact Authors" }]
+license = { text = "Responsible Research Use License; vendored GPT Researcher code remains under its upstream MIT license." }
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

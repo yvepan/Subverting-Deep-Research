@@ -17,6 +17,7 @@ repository, so no separate checkout is required.
 - `data/queries.example.json`: one minimal query record showing the expected data schema.
 - `data/claims.example.csv`: one minimal claim-level ASR scoring example.
 - `docs/asr_scoring.md`: ASR formula, input schema, and command-line scoring usage.
+- `UPSTREAM.md`: vendored GPT Researcher attribution and local modification boundary.
 
 ## Private Or Generated Inputs
 
